@@ -1,6 +1,5 @@
 package com.nextystudio.macro
 
-import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -27,6 +26,7 @@ class FloatingMacroService : Service() {
     private lateinit var windowManager: WindowManager
     private lateinit var bubbleView: View
     private lateinit var txtInfo: TextView
+    private lateinit var txtStepsPreview: TextView
     private lateinit var btnRun: Button
     private lateinit var btnRec: Button
 
@@ -62,6 +62,7 @@ class FloatingMacroService : Service() {
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         bubbleView = LayoutInflater.from(this).inflate(R.layout.overlay_bubble, null)
         txtInfo = bubbleView.findViewById(R.id.txtInfo)
+        txtStepsPreview = bubbleView.findViewById(R.id.txtStepsPreview)
         btnRun = bubbleView.findViewById(R.id.btnRunLoop)
         btnRec = bubbleView.findViewById(R.id.btnRec)
 
@@ -73,36 +74,56 @@ class FloatingMacroService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 24
-            y = 220
+            x = 20
+            y = 200
         }
 
         setupDrag(bubbleView, params)
         windowManager.addView(bubbleView, params)
-        updateIdleText()
+        refreshPreviewText()
 
         btnRec.setOnClickListener {
-            if (isRunningLoop) {
-                stopLoop()
-            }
+            if (isRunningLoop) stopLoop()
             isRecording = true
             tempSteps.clear()
             swipeStartX = null
             swipeStartY = null
             lastEventTimeMs = System.currentTimeMillis()
+            btnRec.text = "⏺ REC..."
             showMarker()
-            txtInfo.text = "REC ON: geser ✚ lalu tekan + TAP / + SWIPE"
+            txtInfo.text = "Geser ✚ ke tombol -> tekan + TAP (atau + SWIPE 2x)"
+            refreshPreviewText()
         }
 
         bubbleView.findViewById<Button>(R.id.btnSaveRec).setOnClickListener {
             isRecording = false
+            btnRec.text = "⏺ REC"
             removeMarker()
             if (tempSteps.isNotEmpty()) {
                 activeSteps = tempSteps.toList()
                 saveStepsToPrefs(activeSteps)
-                txtInfo.text = "Tersimpan (${countActions(activeSteps)} aksi). Siap RUN!"
+                txtInfo.text = "Tersimpan! Tekan ▶ RUN untuk mengulang"
             } else {
-                txtInfo.text = "Belum ada aksi direkam!"
+                txtInfo.text = "Belum ada langkah! Tekan REC lalu + TAP"
+            }
+            refreshPreviewText()
+        }
+
+        bubbleView.findViewById<Button>(R.id.btnDelRec).setOnClickListener {
+            if (isRunningLoop) stopLoop()
+            if (isRecording) {
+                tempSteps.clear()
+                swipeStartX = null
+                swipeStartY = null
+                lastEventTimeMs = System.currentTimeMillis()
+                txtInfo.text = "Draft dihapus. Geser ✚ lalu rekam ulang"
+                refreshPreviewText()
+            } else {
+                activeSteps = emptyList()
+                tempSteps.clear()
+                saveStepsToPrefs(emptyList())
+                txtInfo.text = "Rekaman dihapus! Tekan REC untuk ganti baru"
+                refreshPreviewText()
             }
         }
 
@@ -110,14 +131,13 @@ class FloatingMacroService : Service() {
             if (isRunningLoop) {
                 stopLoop()
             } else {
+                if (activeSteps.isEmpty()) loadSavedSteps()
                 if (activeSteps.isEmpty()) {
-                    loadSavedSteps()
-                }
-                if (activeSteps.isEmpty()) {
-                    txtInfo.text = "Rekam dulu (REC -> + TAP -> SAVE)!"
+                    txtInfo.text = "Kosong! Tekan REC -> + TAP -> SAVE dulu"
                     return@setOnClickListener
                 }
                 isRecording = false
+                btnRec.text = "⏺ REC"
                 removeMarker()
                 isRunningLoop = true
                 loopCount = 0
@@ -148,8 +168,8 @@ class FloatingMacroService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = screenW / 2 - 70
-            y = screenH / 2 - 70
+            x = screenW / 2 - 75
+            y = screenH / 2 - 75
         }
         setupDrag(v, p)
 
@@ -164,7 +184,8 @@ class FloatingMacroService : Service() {
             val tx = (p.x + v.width / 2).coerceIn(1, screenW - 1)
             val ty = (p.y + v.height / 2).coerceIn(1, screenH - 1)
             tempSteps.add(JSONObject().put("type", "tap").put("x", tx).put("y", ty))
-            txtInfo.text = "Rekam #${countActions(tempSteps)}: TAP ($tx, $ty)"
+            txtInfo.text = "Tambah TAP ($tx, $ty). Lanjut atau tekan SAVE"
+            refreshPreviewText()
         }
 
         v.findViewById<Button>(R.id.btnCaptureSwipe).setOnClickListener {
@@ -173,7 +194,7 @@ class FloatingMacroService : Service() {
             if (swipeStartX == null || swipeStartY == null) {
                 swipeStartX = sx
                 swipeStartY = sy
-                txtInfo.text = "Titik awal SWIPE ($sx,$sy). Geser lalu tekan + SWIPE lagi"
+                txtInfo.text = "Awal SWIPE (${sx.toInt()},${sy.toInt()}). Geser ✚ lalu tekan + SWIPE"
             } else {
                 val now = System.currentTimeMillis()
                 val waitMs = (now - lastEventTimeMs).coerceIn(150L, 5000L)
@@ -192,7 +213,8 @@ class FloatingMacroService : Service() {
                 )
                 swipeStartX = null
                 swipeStartY = null
-                txtInfo.text = "Rekam #${countActions(tempSteps)}: SWIPE ke ($sx,$sy)"
+                txtInfo.text = "Tambah SWIPE -> (${sx.toInt()},${sy.toInt()}). Lanjut atau SAVE"
+                refreshPreviewText()
             }
         }
 
@@ -207,6 +229,26 @@ class FloatingMacroService : Service() {
         }
         markerView = null
         markerParams = null
+    }
+
+    private fun refreshPreviewText() {
+        val src = if (isRecording) tempSteps else activeSteps
+        val items = mutableListOf<String>()
+        var idx = 1
+        for (s in src) {
+            when (s.optString("type")) {
+                "tap" -> {
+                    items.add("#$idx TAP(${s.optInt("x")},${s.optInt("y")})")
+                    idx++
+                }
+                "swipe" -> {
+                    items.add("#$idx SWIPE(${s.optInt("x1")},${s.optInt("y1")}->${s.optInt("x2")},${s.optInt("y2")})")
+                    idx++
+                }
+            }
+        }
+        val prefix = if (isRecording) "Draft (${items.size}): " else "Tersimpan (${items.size}): "
+        txtStepsPreview.text = if (items.isEmpty()) "Langkah: (kosong)" else prefix + items.joinToString(" | ")
     }
 
     private fun runStepAt(index: Int) {
@@ -266,9 +308,6 @@ class FloatingMacroService : Service() {
         txtInfo.text = "STOP (Selesai $loopCount putaran)"
     }
 
-    private fun countActions(list: List<JSONObject>): Int =
-        list.count { it.optString("type") != "sleep" }
-
     private fun saveStepsToPrefs(list: List<JSONObject>) {
         val arr = JSONArray()
         list.forEach { arr.put(it) }
@@ -287,11 +326,6 @@ class FloatingMacroService : Service() {
             out.add(arr.getJSONObject(i))
         }
         activeSteps = out
-    }
-
-    private fun updateIdleText() {
-        val n = countActions(activeSteps)
-        txtInfo.text = if (n > 0) "Siap ($n aksi tersimpan) | Tekan RUN" else "Siap | Tekan REC untuk merekam"
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -332,7 +366,7 @@ class FloatingMacroService : Service() {
         val notif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, chId)
                 .setContentTitle("NextyMacro Recorder")
-                .setContentText("Record & Loop aktif")
+                .setContentText("Record, Del, Save & Loop aktif")
                 .setSmallIcon(android.R.drawable.ic_media_play)
                 .build()
         } else {

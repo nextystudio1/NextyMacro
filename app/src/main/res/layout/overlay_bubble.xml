@@ -2,7 +2,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
-    android:background="#E6161B22"
+    android:background="#F0161B22"
     android:orientation="vertical"
     android:padding="8dp">
 
@@ -15,9 +15,9 @@
         <Button
             android:id="@+id/btnBubblePlay"
             android:layout_width="wrap_content"
-            android:layout_height="40dp"
+            android:layout_height="38dp"
             android:backgroundTint="#238636"
-            android:minWidth="64dp"
+            android:minWidth="62dp"
             android:text="▶ RUN"
             android:textColor="#FFFFFF"
             android:textSize="11sp" />
@@ -25,10 +25,10 @@
         <Button
             android:id="@+id/btnBubblePick"
             android:layout_width="wrap_content"
-            android:layout_height="40dp"
+            android:layout_height="38dp"
             android:layout_marginStart="4dp"
             android:backgroundTint="#1F6FEB"
-            android:minWidth="60dp"
+            android:minWidth="58dp"
             android:text="🎯 PICK"
             android:textColor="#FFFFFF"
             android:textSize="11sp" />
@@ -36,10 +36,10 @@
         <Button
             android:id="@+id/btnBubbleClose"
             android:layout_width="wrap_content"
-            android:layout_height="40dp"
+            android:layout_height="38dp"
             android:layout_marginStart="4dp"
             android:backgroundTint="#DA3633"
-            android:minWidth="42dp"
+            android:minWidth="40dp"
             android:text="✕"
             android:textColor="#FFFFFF"
             android:textSize="11sp" />
@@ -50,7 +50,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
-        android:text="NextyMacro Standby"
+        android:text="Siap | Tekan RUN atau PICK"
         android:textColor="#79C0FF"
         android:textSize="11sp" />
 </LinearLayout>

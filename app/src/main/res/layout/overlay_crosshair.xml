@@ -2,7 +2,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
-    android:background="#E60D1117"
+    android:background="#E80D1117"
     android:gravity="center"
     android:orientation="vertical"
     android:padding="6dp">
@@ -12,7 +12,7 @@
         android:layout_height="wrap_content"
         android:text="✚"
         android:textColor="#FF453A"
-        android:textSize="26sp"
+        android:textSize="28sp"
         android:textStyle="bold" />
 
     <LinearLayout
@@ -21,26 +21,28 @@
         android:orientation="horizontal">
 
         <Button
-            android:id="@+id/btnLockPoint"
+            android:id="@+id/btnCaptureTap"
             android:layout_width="wrap_content"
             android:layout_height="32dp"
             android:backgroundTint="#238636"
-            android:minWidth="54dp"
-            android:padding="2dp"
-            android:text="LOCK"
+            android:minWidth="62dp"
+            android:paddingHorizontal="6dp"
+            android:text="+ TAP"
             android:textColor="#FFFFFF"
-            android:textSize="10sp" />
+            android:textSize="10sp"
+            android:textStyle="bold" />
 
         <Button
-            android:id="@+id/btnCancelPick"
+            android:id="@+id/btnCaptureSwipe"
             android:layout_width="wrap_content"
             android:layout_height="32dp"
             android:layout_marginStart="4dp"
-            android:backgroundTint="#30363D"
-            android:minWidth="48dp"
-            android:padding="2dp"
-            android:text="BATAL"
+            android:backgroundTint="#1F6FEB"
+            android:minWidth="64dp"
+            android:paddingHorizontal="6dp"
+            android:text="+ SWIPE"
             android:textColor="#FFFFFF"
-            android:textSize="10sp" />
+            android:textSize="10sp"
+            android:textStyle="bold" />
     </LinearLayout>
 </LinearLayout>

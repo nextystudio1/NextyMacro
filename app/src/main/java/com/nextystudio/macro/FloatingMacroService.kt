@@ -7,14 +7,7 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.Color
 import android.graphics.PixelFormat
-import android.hardware.display.DisplayManager
-import android.hardware.display.VirtualDisplay
-import android.media.ImageReader
-import android.media.projection.MediaProjection
-import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -27,28 +20,32 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.TextView
 import org.json.JSONArray
-import kotlin.math.abs
+import org.json.JSONObject
 
 class FloatingMacroService : Service() {
 
     private lateinit var windowManager: WindowManager
     private lateinit var bubbleView: View
     private lateinit var txtInfo: TextView
-    private lateinit var btnPlay: Button
+    private lateinit var btnRun: Button
+    private lateinit var btnRec: Button
 
-    private var crosshairView: View? = null
-    private var crosshairParams: WindowManager.LayoutParams? = null
+    private var markerView: View? = null
+    private var markerParams: WindowManager.LayoutParams? = null
 
-    private var mediaProjection: MediaProjection? = null
-    private var virtualDisplay: VirtualDisplay? = null
-    private var imageReader: ImageReader? = null
+    private var isRecording = false
+    private var isRunningLoop = false
+    private var loopCount = 0
+    private var lastEventTimeMs = 0L
+    private var swipeStartX: Float? = null
+    private var swipeStartY: Float? = null
 
-    private var running = false
-    private var hitCount = 0
+    private val tempSteps = mutableListOf<JSONObject>()
+    private var activeSteps = listOf<JSONObject>()
     private val handler = Handler(Looper.getMainLooper())
+
     private var screenW = 1080
     private var screenH = 1920
-    private var screenDpi = 320
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -56,15 +53,17 @@ class FloatingMacroService : Service() {
         super.onCreate()
         startForegroundNotif()
 
-        val metrics = resources.displayMetrics
-        screenW = metrics.widthPixels
-        screenH = metrics.heightPixels
-        screenDpi = metrics.densityDpi
+        val dm = resources.displayMetrics
+        screenW = dm.widthPixels
+        screenH = dm.heightPixels
+
+        loadSavedSteps()
 
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         bubbleView = LayoutInflater.from(this).inflate(R.layout.overlay_bubble, null)
-        txtInfo = bubbleView.findViewById(R.id.txtBubbleInfo)
-        btnPlay = bubbleView.findViewById(R.id.btnBubblePlay)
+        txtInfo = bubbleView.findViewById(R.id.txtInfo)
+        btnRun = bubbleView.findViewById(R.id.btnRunLoop)
+        btnRec = bubbleView.findViewById(R.id.btnRec)
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -74,32 +73,60 @@ class FloatingMacroService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 36
-            y = 240
+            x = 24
+            y = 220
         }
 
         setupDrag(bubbleView, params)
         windowManager.addView(bubbleView, params)
+        updateIdleText()
 
-        btnPlay.setOnClickListener {
-            running = !running
-            if (running) {
-                hitCount = 0
-                btnPlay.text = "■ STOP"
-                txtInfo.text = "RUNNING..."
-                handler.post(macroLoop)
+        btnRec.setOnClickListener {
+            if (isRunningLoop) {
+                stopLoop()
+            }
+            isRecording = true
+            tempSteps.clear()
+            swipeStartX = null
+            swipeStartY = null
+            lastEventTimeMs = System.currentTimeMillis()
+            showMarker()
+            txtInfo.text = "REC ON: geser ✚ lalu tekan + TAP / + SWIPE"
+        }
+
+        bubbleView.findViewById<Button>(R.id.btnSaveRec).setOnClickListener {
+            isRecording = false
+            removeMarker()
+            if (tempSteps.isNotEmpty()) {
+                activeSteps = tempSteps.toList()
+                saveStepsToPrefs(activeSteps)
+                txtInfo.text = "Tersimpan (${countActions(activeSteps)} aksi). Siap RUN!"
             } else {
-                btnPlay.text = "▶ RUN"
-                txtInfo.text = "STOPPED (Total: $hitCount)"
-                handler.removeCallbacks(macroLoop)
+                txtInfo.text = "Belum ada aksi direkam!"
             }
         }
 
-        bubbleView.findViewById<Button>(R.id.btnBubblePick).setOnClickListener {
-            showCrosshair()
+        btnRun.setOnClickListener {
+            if (isRunningLoop) {
+                stopLoop()
+            } else {
+                if (activeSteps.isEmpty()) {
+                    loadSavedSteps()
+                }
+                if (activeSteps.isEmpty()) {
+                    txtInfo.text = "Rekam dulu (REC -> + TAP -> SAVE)!"
+                    return@setOnClickListener
+                }
+                isRecording = false
+                removeMarker()
+                isRunningLoop = true
+                loopCount = 0
+                btnRun.text = "■ STOP"
+                runStepAt(0)
+            }
         }
 
-        bubbleView.findViewById<Button>(R.id.btnBubbleClose).setOnClickListener {
+        bubbleView.findViewById<Button>(R.id.btnCloseAll).setOnClickListener {
             stopSelf()
         }
     }
@@ -110,9 +137,9 @@ class FloatingMacroService : Service() {
         else
             @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
 
-    private fun showCrosshair() {
-        removeCrosshair()
-        val view = LayoutInflater.from(this).inflate(R.layout.overlay_crosshair, null)
+    private fun showMarker() {
+        removeMarker()
+        val v = LayoutInflater.from(this).inflate(R.layout.overlay_crosshair, null)
         val p = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -121,181 +148,154 @@ class FloatingMacroService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = screenW / 2 - 60
-            y = screenH / 2 - 60
+            x = screenW / 2 - 70
+            y = screenH / 2 - 70
         }
-        setupDrag(view, p)
+        setupDrag(v, p)
 
-        view.findViewById<Button>(R.id.btnLockPoint).setOnClickListener {
-            val pxX = (p.x + view.width / 2).coerceIn(0, screenW - 1)
-            val pxY = (p.y + view.height / 2).coerceIn(0, screenH - 1)
-            var r = 220; var g = 70; var b = 70
-            val bmp = captureBitmap()
-            if (bmp != null) {
-                val color = bmp.getPixel(pxX.coerceIn(0, bmp.width - 1), pxY.coerceIn(0, bmp.height - 1))
-                r = Color.red(color)
-                g = Color.green(color)
-                b = Color.blue(color)
-                bmp.recycle()
+        v.findViewById<Button>(R.id.btnCaptureTap).setOnClickListener {
+            val now = System.currentTimeMillis()
+            val waitMs = (now - lastEventTimeMs).coerceIn(150L, 5000L)
+            lastEventTimeMs = now
+
+            if (tempSteps.isNotEmpty()) {
+                tempSteps.add(JSONObject().put("type", "sleep").put("ms", waitMs))
             }
-            getSharedPreferences("nexty_macro", Context.MODE_PRIVATE).edit()
-                .putInt("picked_x", pxX)
-                .putInt("picked_y", pxY)
-                .putString("picked_rgb", "$r,$g,$b")
-                .apply()
-            txtInfo.text = "Locked ($pxX,$pxY) RGB=$r,$g,$b"
-            removeCrosshair()
+            val tx = (p.x + v.width / 2).coerceIn(1, screenW - 1)
+            val ty = (p.y + v.height / 2).coerceIn(1, screenH - 1)
+            tempSteps.add(JSONObject().put("type", "tap").put("x", tx).put("y", ty))
+            txtInfo.text = "Rekam #${countActions(tempSteps)}: TAP ($tx, $ty)"
         }
 
-        view.findViewById<Button>(R.id.btnCancelPick).setOnClickListener {
-            removeCrosshair()
+        v.findViewById<Button>(R.id.btnCaptureSwipe).setOnClickListener {
+            val sx = (p.x + v.width / 2).coerceIn(1, screenW - 1).toFloat()
+            val sy = (p.y + v.height / 2).coerceIn(1, screenH - 1).toFloat()
+            if (swipeStartX == null || swipeStartY == null) {
+                swipeStartX = sx
+                swipeStartY = sy
+                txtInfo.text = "Titik awal SWIPE ($sx,$sy). Geser lalu tekan + SWIPE lagi"
+            } else {
+                val now = System.currentTimeMillis()
+                val waitMs = (now - lastEventTimeMs).coerceIn(150L, 5000L)
+                lastEventTimeMs = now
+                if (tempSteps.isNotEmpty()) {
+                    tempSteps.add(JSONObject().put("type", "sleep").put("ms", waitMs))
+                }
+                tempSteps.add(
+                    JSONObject()
+                        .put("type", "swipe")
+                        .put("x1", swipeStartX)
+                        .put("y1", swipeStartY)
+                        .put("x2", sx)
+                        .put("y2", sy)
+                        .put("ms", 300)
+                )
+                swipeStartX = null
+                swipeStartY = null
+                txtInfo.text = "Rekam #${countActions(tempSteps)}: SWIPE ke ($sx,$sy)"
+            }
         }
 
-        crosshairView = view
-        crosshairParams = p
-        windowManager.addView(view, p)
-        txtInfo.text = "Geser ✚ ke target lalu LOCK"
+        markerView = v
+        markerParams = p
+        windowManager.addView(v, p)
     }
 
-    private fun removeCrosshair() {
-        crosshairView?.let {
+    private fun removeMarker() {
+        markerView?.let {
             try { windowManager.removeView(it) } catch (_: Exception) {}
         }
-        crosshairView = null
-        crosshairParams = null
+        markerView = null
+        markerParams = null
+    }
+
+    private fun runStepAt(index: Int) {
+        if (!isRunningLoop) return
+        val acc = MacroAccessibilityService.instance
+        if (acc == null) {
+            txtInfo.text = "Aktifkan Accessibility dulu!"
+            handler.postDelayed({ runStepAt(index) }, 1000L)
+            return
+        }
+
+        if (activeSteps.isEmpty()) {
+            stopLoop()
+            return
+        }
+
+        if (index >= activeSteps.size) {
+            loopCount++
+            runStepAt(0)
+            return
+        }
+
+        val step = activeSteps[index]
+        val type = step.optString("type")
+        var nextWait = 120L
+
+        when (type) {
+            "tap" -> {
+                val x = step.optDouble("x", 540.0).toFloat()
+                val y = step.optDouble("y", 1000.0).toFloat()
+                acc.performTap(x, y, 60L)
+                txtInfo.text = "LOOP #${loopCount + 1} | TAP (${x.toInt()},${y.toInt()})"
+            }
+            "swipe" -> {
+                acc.performSwipe(
+                    step.optDouble("x1", 540.0).toFloat(),
+                    step.optDouble("y1", 1300.0).toFloat(),
+                    step.optDouble("x2", 540.0).toFloat(),
+                    step.optDouble("y2", 800.0).toFloat(),
+                    step.optLong("ms", 300L)
+                )
+                txtInfo.text = "LOOP #${loopCount + 1} | SWIPE"
+                nextWait = 260L
+            }
+            "sleep" -> {
+                nextWait = step.optLong("ms", 300L).coerceIn(80L, 10000L)
+            }
+        }
+
+        handler.postDelayed({ runStepAt(index + 1) }, nextWait)
+    }
+
+    private fun stopLoop() {
+        isRunningLoop = false
+        handler.removeCallbacksAndMessages(null)
+        btnRun.text = "▶ RUN"
+        txtInfo.text = "STOP (Selesai $loopCount putaran)"
+    }
+
+    private fun countActions(list: List<JSONObject>): Int =
+        list.count { it.optString("type") != "sleep" }
+
+    private fun saveStepsToPrefs(list: List<JSONObject>) {
+        val arr = JSONArray()
+        list.forEach { arr.put(it) }
+        getSharedPreferences("nexty_macro", Context.MODE_PRIVATE)
+            .edit()
+            .putString("recorded_steps", arr.toString())
+            .apply()
+    }
+
+    private fun loadSavedSteps() {
+        val raw = getSharedPreferences("nexty_macro", Context.MODE_PRIVATE)
+            .getString("recorded_steps", "[]") ?: "[]"
+        val arr = JSONArray(raw)
+        val out = mutableListOf<JSONObject>()
+        for (i in 0 until arr.length()) {
+            out.add(arr.getJSONObject(i))
+        }
+        activeSteps = out
+    }
+
+    private fun updateIdleText() {
+        val n = countActions(activeSteps)
+        txtInfo.text = if (n > 0) "Siap ($n aksi tersimpan) | Tekan RUN" else "Siap | Tekan REC untuk merekam"
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val code = intent?.getIntExtra("resultCode", Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
-        val data: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent?.getParcelableExtra("data", Intent::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            intent?.getParcelableExtra("data")
-        }
-
-        if (code == Activity.RESULT_OK && data != null && mediaProjection == null) {
-            val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            mediaProjection = mgr.getMediaProjection(code, data)
-            imageReader = ImageReader.newInstance(screenW, screenH, PixelFormat.RGBA_8888, 2)
-            virtualDisplay = mediaProjection?.createVirtualDisplay(
-                "NextyMacroCap",
-                screenW, screenH, screenDpi,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                imageReader?.surface, null, null
-            )
-            txtInfo.text = "Siap | Tekan RUN atau PICK"
-        }
         return START_STICKY
-    }
-
-    private val macroLoop = object : Runnable {
-        override fun run() {
-            if (!running) return
-            val acc = MacroAccessibilityService.instance
-            if (acc == null) {
-                txtInfo.text = "Aktifkan Accessibility dulu!"
-                handler.postDelayed(this, 1000L)
-                return
-            }
-
-            val prefs = getSharedPreferences("nexty_macro", Context.MODE_PRIVATE)
-            val raw = prefs.getString("blocks_json", "[]") ?: "[]"
-            val bmp = captureBitmap()
-            var nextDelay = 450L
-
-            try {
-                val arr = JSONArray(raw)
-                var matched = false
-                for (i in 0 until arr.length()) {
-                    val blk = arr.getJSONObject(i)
-                    if (!blk.optBoolean("enabled", true)) continue
-
-                    val cond = blk.optJSONObject("condition")
-                    val cType = cond?.optString("type", "always") ?: "always"
-                    val ok = when (cType) {
-                        "always" -> true
-                        "pixel", "not_pixel" -> {
-                            if (bmp != null && cond != null) {
-                                val x = cond.optInt("x", 0).coerceIn(0, bmp.width - 1)
-                                val y = cond.optInt("y", 0).coerceIn(0, bmp.height - 1)
-                                val rgb = cond.optJSONArray("rgb")
-                                val tol = cond.optInt("tol", 25)
-                                if (rgb != null && rgb.length() >= 3) {
-                                    val px = bmp.getPixel(x, y)
-                                    val same = abs(Color.red(px) - rgb.getInt(0)) <= tol &&
-                                        abs(Color.green(px) - rgb.getInt(1)) <= tol &&
-                                        abs(Color.blue(px) - rgb.getInt(2)) <= tol
-                                    if (cType == "pixel") same else !same
-                                } else false
-                            } else false
-                        }
-                        else -> true
-                    }
-
-                    if (ok) {
-                        matched = true
-                        hitCount++
-                        val name = blk.optString("name", "Blok ${i + 1}")
-                        val acts = blk.optJSONArray("actions")
-                        if (acts != null) {
-                            for (a in 0 until acts.length()) {
-                                val act = acts.getJSONObject(a)
-                                when (act.optString("type")) {
-                                    "tap" -> acc.performTap(
-                                        act.optDouble("x", 540.0).toFloat(),
-                                        act.optDouble("y", 1200.0).toFloat(),
-                                        act.optLong("ms", 60L)
-                                    )
-                                    "hold" -> acc.performTap(
-                                        act.optDouble("x", 540.0).toFloat(),
-                                        act.optDouble("y", 1200.0).toFloat(),
-                                        act.optLong("ms", 700L)
-                                    )
-                                    "swipe" -> acc.performSwipe(
-                                        act.optDouble("x1", 540.0).toFloat(),
-                                        act.optDouble("y1", 1400.0).toFloat(),
-                                        act.optDouble("x2", 540.0).toFloat(),
-                                        act.optDouble("y2", 900.0).toFloat(),
-                                        act.optLong("ms", 300L)
-                                    )
-                                    "sleep" -> nextDelay = act.optLong("ms", 450L)
-                                }
-                            }
-                        }
-                        txtInfo.text = "RUN #$hitCount: $name"
-                        break
-                    }
-                }
-                if (!matched) {
-                    txtInfo.text = "Scan (#$hitCount): menunggu kondisi"
-                }
-            } catch (e: Exception) {
-                txtInfo.text = "Err: ${e.message}"
-            } finally {
-                bmp?.recycle()
-            }
-
-            handler.postDelayed(this, nextDelay.coerceIn(100L, 10000L))
-        }
-    }
-
-    private fun captureBitmap(): Bitmap? {
-        val img = imageReader?.acquireLatestImage() ?: return null
-        return try {
-            val plane = img.planes[0]
-            val buffer = plane.buffer
-            val pixelStride = plane.pixelStride
-            val rowStride = plane.rowStride
-            val rowPadding = rowStride - pixelStride * screenW
-            val bmp = Bitmap.createBitmap(screenW + rowPadding / pixelStride, screenH, Bitmap.Config.ARGB_8888)
-            bmp.copyPixelsFromBuffer(buffer)
-            Bitmap.createBitmap(bmp, 0, 0, screenW, screenH)
-        } catch (_: Exception) {
-            null
-        } finally {
-            img.close()
-        }
     }
 
     private fun setupDrag(view: View, params: WindowManager.LayoutParams) {
@@ -326,19 +326,19 @@ class FloatingMacroService : Service() {
     private fun startForegroundNotif() {
         val chId = "nexty_macro_ch"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val ch = NotificationChannel(chId, "NextyMacro Overlay", NotificationManager.IMPORTANCE_LOW)
+            val ch = NotificationChannel(chId, "NextyMacro Recorder", NotificationManager.IMPORTANCE_LOW)
             getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
         }
         val notif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, chId)
-                .setContentTitle("NextyMacro FINAL")
-                .setContentText("Floating macro & target picker aktif")
+                .setContentTitle("NextyMacro Recorder")
+                .setContentText("Record & Loop aktif")
                 .setSmallIcon(android.R.drawable.ic_media_play)
                 .build()
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
-                .setContentTitle("NextyMacro FINAL")
+                .setContentTitle("NextyMacro Recorder")
                 .setSmallIcon(android.R.drawable.ic_media_play)
                 .build()
         }
@@ -346,14 +346,10 @@ class FloatingMacroService : Service() {
     }
 
     override fun onDestroy() {
-        running = false
-        handler.removeCallbacks(macroLoop)
-        removeCrosshair()
-        virtualDisplay?.release()
-        imageReader?.close()
-        mediaProjection?.stop()
+        stopLoop()
+        removeMarker()
         if (::bubbleView.isInitialized) {
-            windowManager.removeView(bubbleView)
+            try { windowManager.removeView(bubbleView) } catch (_: Exception) {}
         }
         super.onDestroy()
     }

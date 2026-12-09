@@ -164,8 +164,8 @@ class FloatingMacroService : Service() {
 
     private fun openSeparateSelector() {
         closeSeparateSelector()
-        boxW = boxW.coerceIn(72, (sw * 3) / 4)
-        boxH = boxH.coerceIn(72, (sh * 2) / 3)
+        boxW = boxW.coerceIn(64, (sw * 3) / 4)
+        boxH = boxH.coerceIn(64, (sh * 2) / 3)
 
         val bv = LayoutInflater.from(this).inflate(R.layout.overlay_box_only, null)
         val boxContainer = bv.findViewById<FrameLayout>(R.id.boxContainer)
@@ -209,7 +209,6 @@ class FloatingMacroService : Service() {
         }
         syncBoxSizeAndLabels()
 
-        // Geser kotak garis secara bebas ke seluruh layar termasuk pojok
         var bix = 0; var biy = 0; var btx = 0f; var bty = 0f
         bv.setOnTouchListener { _, e ->
             when (e.action) {
@@ -227,7 +226,6 @@ class FloatingMacroService : Service() {
             }
         }
 
-        // Tarik pojok kanan bawah (◢) untuk memperbesar / memperkecil kotak secara langsung
         var startW = boxW; var startH = boxH; var rtx = 0f; var rty = 0f
         handle.setOnTouchListener { v, e ->
             when (e.action) {
@@ -238,8 +236,8 @@ class FloatingMacroService : Service() {
                 }
                 MotionEvent.ACTION_MOVE -> {
                     v.parent?.requestDisallowInterceptTouchEvent(true)
-                    boxW = (startW + (e.rawX - rtx).toInt()).coerceIn(64, sw - 24)
-                    boxH = (startH + (e.rawY - rty).toInt()).coerceIn(64, sh - 24)
+                    boxW = (startW + (e.rawX - rtx).toInt()).coerceIn(56, sw - 24)
+                    boxH = (startH + (e.rawY - rty).toInt()).coerceIn(56, sh - 24)
                     syncBoxSizeAndLabels()
                     true
                 }
@@ -251,7 +249,6 @@ class FloatingMacroService : Service() {
             }
         }
 
-        // Geser panel kontrol secara terpisah
         drag(pv, pp, allowCorner = true)
 
         fun captureCurrentBox(asNewDraft: Boolean) {
@@ -332,7 +329,7 @@ class FloatingMacroService : Service() {
                 for (i in drafts.indices) {
                     val eval = evaluateBest(frame, drafts[i].bitmap)
                     if (eval.third > maxSeen) maxSeen = eval.third
-                    if (eval.third >= 0.78) {
+                    if (eval.third >= 0.82) {
                         if (bestTap == null || eval.third > bestTap.third) {
                             hitSlot = i + 1
                             bestTap = eval
@@ -369,10 +366,10 @@ class FloatingMacroService : Service() {
         if (tw <= 0 || th <= 0 || sWidth < tw || sHeight < th) return Triple(sw / 2f, sh / 2f, 0.0)
 
         val pts = mutableListOf<Pair<Int, Int>>()
-        for (gy in 1..4) {
-            for (gx in 1..4) {
-                val px = ((tw * gx) / 5).coerceIn(0, tw - 1)
-                val py = ((th * gy) / 5).coerceIn(0, th - 1)
+        for (gy in 1..5) {
+            for (gx in 1..5) {
+                val px = ((tw * gx) / 6).coerceIn(0, tw - 1)
+                val py = ((th * gy) / 6).coerceIn(0, th - 1)
                 pts.add(Pair(px, py))
             }
         }
@@ -382,7 +379,7 @@ class FloatingMacroService : Service() {
         var bestX = 0
         var bestY = 0
 
-        val step = 4
+        val step = 2
         var y = 0
         while (y <= sHeight - th) {
             var x = 0
@@ -394,7 +391,7 @@ class FloatingMacroService : Service() {
                     val diff = abs(Color.red(px) - Color.red(c)) +
                         abs(Color.green(px) - Color.green(c)) +
                         abs(Color.blue(px) - Color.blue(c))
-                    if (diff <= 80) ok++
+                    if (diff <= 65) ok++
                 }
                 val sim = ok.toDouble() / pts.size
                 if (sim > best) {
@@ -407,8 +404,8 @@ class FloatingMacroService : Service() {
             y += step
         }
 
-        val screenCenterX = ((bestX + tw / 2f) / sWidth.toFloat()) * sw.toFloat()
-        val screenCenterY = ((bestY + th / 2f) / sHeight.toFloat()) * sh.toFloat()
+        val screenCenterX = ((bestX + tw * 0.5f) / sWidth.toFloat()) * sw.toFloat()
+        val screenCenterY = ((bestY + th * 0.5f) / sHeight.toFloat()) * sh.toFloat()
         return Triple(
             screenCenterX.coerceIn(1f, (sw - 1).toFloat()),
             screenCenterY.coerceIn(1f, (sh - 1).toFloat()),

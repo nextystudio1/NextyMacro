@@ -11,7 +11,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.PixelFormat
-import android.graphics.Point
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
@@ -34,7 +33,7 @@ import kotlin.math.abs
 
 class FloatingMacroService : Service() {
 
-    private data class DraftItem(val id: Long, val file: File, var bitmap: Bitmap)
+    private data class DraftItem(val file: File, var bitmap: Bitmap)
 
     private lateinit var windowManager: WindowManager
     private lateinit var bubbleView: View
@@ -258,10 +257,9 @@ class FloatingMacroService : Service() {
                 updateSlotLabel()
                 txtInfo.text = "Draft #${selectedIndex + 1} berhasil diganti!"
             } else {
-                val id = System.currentTimeMillis()
-                val outFile = File(draftsDir, "draft_$id.png")
+                val outFile = File(draftsDir, "draft_${System.currentTimeMillis()}.png")
                 saveBitmapToFile(cropped, outFile)
-                drafts.add(DraftItem(id, outFile, cropped))
+                drafts.add(DraftItem(outFile, cropped))
                 selectedIndex = drafts.size - 1
                 removeMarker()
                 updateSlotLabel()
@@ -301,21 +299,23 @@ class FloatingMacroService : Service() {
             val frame = captureScreenBitmap()
             if (frame != null) {
                 var clickedSlot: Int? = null
-                var clickedPt: Point? = null
+                var tapX = 0f
+                var tapY = 0f
 
                 for (idx in drafts.indices) {
-                    val found = findBitmapOnScreen(frame, drafts[idx].bitmap)
+                    val found = findBitmapCenter(frame, drafts[idx].bitmap)
                     if (found != null) {
                         clickedSlot = idx + 1
-                        clickedPt = found
+                        tapX = found.first
+                        tapY = found.second
                         break
                     }
                 }
                 frame.recycle()
 
-                if (clickedSlot != null && clickedPt != null) {
+                if (clickedSlot != null) {
                     clickCount++
-                    acc.performTap(clickedPt.x.toFloat(), clickedPt.y.toFloat(), 65L)
+                    acc.performTap(tapX, tapY, 65L)
                     txtInfo.text = "Draft #$clickedSlot MUNCUL! Klik #$clickCount"
                     handler.postDelayed(this, 750L)
                     return
@@ -330,7 +330,7 @@ class FloatingMacroService : Service() {
         }
     }
 
-    private fun findBitmapOnScreen(screen: Bitmap, tpl: Bitmap): Point? {
+    private fun findBitmapCenter(screen: Bitmap, tpl: Bitmap): Pair<Float, Float>? {
         val tw = tpl.width
         val th = tpl.height
         val sw = screen.width
@@ -340,26 +340,26 @@ class FloatingMacroService : Service() {
         val step = 12
         val minSimilarity = 0.85
 
-        val samplePts = listOf(
-            Point(0, 0),
-            Point((tw - 1).coerceAtLeast(0), 0),
-            Point(0, (th - 1).coerceAtLeast(0)),
-            Point((tw - 1).coerceAtLeast(0), (th - 1).coerceAtLeast(0)),
-            Point(tw / 2, th / 2)
+        val sampleOffsets = listOf(
+            Pair(0, 0),
+            Pair((tw - 1).coerceAtLeast(0), 0),
+            Pair(0, (th - 1).coerceAtLeast(0)),
+            Pair((tw - 1).coerceAtLeast(0), (th - 1).coerceAtLeast(0)),
+            Pair(tw / 2, th / 2)
         )
-        val tplColors = samplePts.map { tpl.getPixel(it.x, it.y) }
+        val tplColors = sampleOffsets.map { tpl.getPixel(it.first, it.second) }
 
         var bestScore = -1.0
-        var bestCenter: Point? = null
+        var bestCenter: Pair<Float, Float>? = null
 
         var y = 0
         while (y <= sh - th) {
             var x = 0
             while (x <= sw - tw) {
                 var matchedSamples = 0
-                for (i in samplePts.indices) {
-                    val sp = samplePts[i]
-                    val scrPx = screen.getPixel(x + sp.x, y + sp.y)
+                for (i in sampleOffsets.indices) {
+                    val (ox, oy) = sampleOffsets[i]
+                    val scrPx = screen.getPixel(x + ox, y + oy)
                     val tplPx = tplColors[i]
                     val diff = abs(Color.red(scrPx) - Color.red(tplPx)) +
                         abs(Color.green(scrPx) - Color.green(tplPx)) +
@@ -368,10 +368,10 @@ class FloatingMacroService : Service() {
                         matchedSamples++
                     }
                 }
-                val sim = matchedSamples.toDouble() / samplePts.size.toDouble()
+                val sim = matchedSamples.toDouble() / sampleOffsets.size.toDouble()
                 if (sim > bestScore) {
                     bestScore = sim
-                    bestCenter = Point(x + tw / 2, y + th / 2)
+                    bestCenter = Pair((x + tw / 2).toFloat(), (y + th / 2).toFloat())
                 }
                 x += step
             }
@@ -404,10 +404,10 @@ class FloatingMacroService : Service() {
         for (f in files) {
             val bmp = BitmapFactory.decodeFile(f.absolutePath)
             if (bmp != null) {
-                drafts.add(DraftItem(f.lastModified(), f, bmp))
+                drafts.add(DraftItem(f, bmp))
             }
         }
-        selectedIndex = if (drafts.isEmpty()) 0 else 0
+        selectedIndex = 0
     }
 
     private fun updateSlotLabel() {

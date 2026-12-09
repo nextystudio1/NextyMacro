@@ -28,7 +28,7 @@ class FloatingMacroService : Service() {
     private var panelParams: WindowManager.LayoutParams? = null
 
     private var boxW = 220
-    private var boxH = 220
+    private var boxH = 150
 
     private var mp: MediaProjection? = null
     private var vd: VirtualDisplay? = null
@@ -93,7 +93,7 @@ class FloatingMacroService : Service() {
             if (running) stopLoop()
             replaceMode = false
             openSeparateSelector()
-            txtInfo.text = "Geser kotak & panel terpisah, lalu tekan ✓"
+            txtInfo.text = "Geser kotak & tarik ◢, lalu tekan ✓"
         }
         bubble.findViewById<Button>(R.id.btnReplaceDraft).setOnClickListener {
             if (running) stopLoop()
@@ -164,22 +164,23 @@ class FloatingMacroService : Service() {
 
     private fun openSeparateSelector() {
         closeSeparateSelector()
+        boxW = boxW.coerceIn(72, (sw * 3) / 4)
+        boxH = boxH.coerceIn(72, (sh * 2) / 3)
 
         val bv = LayoutInflater.from(this).inflate(R.layout.overlay_box_only, null)
         val boxContainer = bv.findViewById<FrameLayout>(R.id.boxContainer)
         val handle = bv.findViewById<TextView>(R.id.boxResizeHandle)
-        boxContainer.layoutParams = FrameLayout.LayoutParams(boxW, boxH)
 
         val bp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            boxW,
+            boxH,
             ovType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = (sw / 2 - boxW / 2).coerceAtLeast(0)
-            y = (sh / 2 - boxH / 2).coerceAtLeast(0)
+            x = ((sw - boxW) / 2).coerceAtLeast(16)
+            y = ((sh - boxH) / 3).coerceAtLeast(40)
         }
 
         val pv = LayoutInflater.from(this).inflate(R.layout.overlay_control_panel, null)
@@ -198,39 +199,52 @@ class FloatingMacroService : Service() {
             y = ((sh * 2) / 3).coerceAtLeast(80)
         }
 
-        fun refreshLabels() {
+        fun syncBoxSizeAndLabels() {
+            boxContainer.layoutParams = FrameLayout.LayoutParams(boxW, boxH)
+            bp.width = boxW
+            bp.height = boxH
             txtXY.text = "X: ${bp.x}  Y: ${bp.y}"
             txtWH.text = "W: $boxW  H: $boxH"
+            try { wm.updateViewLayout(bv, bp) } catch (_: Exception) {}
         }
-        refreshLabels()
+        syncBoxSizeAndLabels()
 
-        // Geser kotak garis secara bebas ke area mana pun termasuk pojok
+        // Geser kotak garis secara bebas ke seluruh layar termasuk pojok
         var bix = 0; var biy = 0; var btx = 0f; var bty = 0f
         bv.setOnTouchListener { _, e ->
             when (e.action) {
-                MotionEvent.ACTION_DOWN -> { bix = bp.x; biy = bp.y; btx = e.rawX; bty = e.rawY; true }
+                MotionEvent.ACTION_DOWN -> {
+                    bix = bp.x; biy = bp.y; btx = e.rawX; bty = e.rawY
+                    true
+                }
                 MotionEvent.ACTION_MOVE -> {
-                    bp.x = (bix + (e.rawX - btx).toInt()).coerceIn(-60, sw)
-                    bp.y = (biy + (e.rawY - bty).toInt()).coerceIn(-60, sh)
-                    try { wm.updateViewLayout(bv, bp) } catch (_: Exception) {}
-                    refreshLabels()
+                    bp.x = (bix + (e.rawX - btx).toInt()).coerceIn(-boxW + 32, sw - 24)
+                    bp.y = (biy + (e.rawY - bty).toInt()).coerceIn(-boxH + 32, sh - 24)
+                    syncBoxSizeAndLabels()
                     true
                 }
                 else -> false
             }
         }
 
-        // Tarik pojok kanan bawah kotak untuk menyesuaikan W & H
+        // Tarik pojok kanan bawah (◢) untuk memperbesar / memperkecil kotak secara langsung
         var startW = boxW; var startH = boxH; var rtx = 0f; var rty = 0f
-        handle.setOnTouchListener { _, e ->
+        handle.setOnTouchListener { v, e ->
             when (e.action) {
-                MotionEvent.ACTION_DOWN -> { startW = boxW; startH = boxH; rtx = e.rawX; rty = e.rawY; true }
+                MotionEvent.ACTION_DOWN -> {
+                    v.parent?.requestDisallowInterceptTouchEvent(true)
+                    startW = boxW; startH = boxH; rtx = e.rawX; rty = e.rawY
+                    true
+                }
                 MotionEvent.ACTION_MOVE -> {
-                    boxW = (startW + (e.rawX - rtx).toInt()).coerceIn(32, sw)
-                    boxH = (startH + (e.rawY - rty).toInt()).coerceIn(32, sh)
-                    boxContainer.layoutParams = FrameLayout.LayoutParams(boxW, boxH)
-                    try { wm.updateViewLayout(bv, bp) } catch (_: Exception) {}
-                    refreshLabels()
+                    v.parent?.requestDisallowInterceptTouchEvent(true)
+                    boxW = (startW + (e.rawX - rtx).toInt()).coerceIn(64, sw - 24)
+                    boxH = (startH + (e.rawY - rty).toInt()).coerceIn(64, sh - 24)
+                    syncBoxSizeAndLabels()
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.parent?.requestDisallowInterceptTouchEvent(false)
                     true
                 }
                 else -> false

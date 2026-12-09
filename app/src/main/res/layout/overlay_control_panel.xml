@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:background="#F5FFFFFF"
+    android:elevation="8dp"
+    android:orientation="vertical"
+    android:padding="12dp">
+
+    <TextView
+        android:id="@+id/txtCoordXY"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="X: 0  Y: 0"
+        android:textColor="#111827"
+        android:textSize="16sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/txtSizeWH"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:text="W: 180  H: 180"
+        android:textColor="#111827"
+        android:textSize="16sp"
+        android:textStyle="bold" />
+
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btnActionReplace"
+            android:layout_width="42dp"
+            android:layout_height="40dp"
+            android:backgroundTint="#E5E7EB"
+            android:padding="0dp"
+            android:text="🔄"
+            android:textColor="#1D4ED8"
+            android:textSize="16sp" />
+
+        <Button
+            android:id="@+id/btnActionDup"
+            android:layout_width="42dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="8dp"
+            android:backgroundTint="#E5E7EB"
+            android:padding="0dp"
+            android:text="❐"
+            android:textColor="#0F766E"
+            android:textSize="16sp" />
+
+        <Button
+            android:id="@+id/btnActionCancel"
+            android:layout_width="42dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="8dp"
+            android:backgroundTint="#E5E7EB"
+            android:padding="0dp"
+            android:text="✕"
+            android:textColor="#DC2626"
+            android:textSize="16sp" />
+
+        <Button
+            android:id="@+id/btnActionConfirm"
+            android:layout_width="42dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="8dp"
+            android:backgroundTint="#E5E7EB"
+            android:padding="0dp"
+            android:text="✓"
+            android:textColor="#16A34A"
+            android:textSize="16sp" />
+    </LinearLayout>
+</LinearLayout>

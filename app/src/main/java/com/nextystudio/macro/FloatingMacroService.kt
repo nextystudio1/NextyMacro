@@ -53,11 +53,25 @@ class FloatingMacroService : Service() {
         syncMetrics(recreate = true)
     }
 
-    private fun syncMetrics(recreate: Boolean) {
+    private fun readRealScreenSize(): Triple<Int, Int, Int> {
+        val wMgr = getSystemService(WINDOW_SERVICE) as WindowManager
         val dm = resources.displayMetrics
-        val nw = dm.widthPixels.coerceAtLeast(360)
-        val nh = dm.heightPixels.coerceAtLeast(360)
         val ndpi = dm.densityDpi.coerceAtLeast(160)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = wMgr.currentWindowMetrics.bounds
+            Triple(bounds.width().coerceAtLeast(360), bounds.height().coerceAtLeast(360), ndpi)
+        } else {
+            val realDm = android.util.DisplayMetrics()
+            @Suppress("DEPRECATION")
+            wMgr.defaultDisplay?.getRealMetrics(realDm)
+            val rw = if (realDm.widthPixels > 0) realDm.widthPixels else dm.widthPixels
+            val rh = if (realDm.heightPixels > 0) realDm.heightPixels else dm.heightPixels
+            Triple(rw.coerceAtLeast(360), rh.coerceAtLeast(360), ndpi)
+        }
+    }
+
+    private fun syncMetrics(recreate: Boolean) {
+        val (nw, nh, ndpi) = readRealScreenSize()
         val changed = (nw != sw || nh != sh)
         sw = nw
         sh = nh
@@ -334,7 +348,7 @@ class FloatingMacroService : Service() {
                     if (!running) break
                     val eval = evaluateBest(frame, drafts[i].bitmap)
                     if (eval.third > maxSeen) maxSeen = eval.third
-                    if (eval.third >= 0.85 && (bestTap == null || eval.third > bestTap.third)) {
+                    if (eval.third >= 0.88 && (bestTap == null || eval.third > bestTap.third)) {
                         hitSlot = i + 1
                         bestTap = eval
                     }
@@ -343,9 +357,9 @@ class FloatingMacroService : Service() {
                 if (!running) return
                 if (hitSlot != null && bestTap != null) {
                     clicks++
-                    val okTap = acc.performTap(bestTap.first, bestTap.second, 50L)
+                    val okTap = acc.performTap(bestTap.first, bestTap.second, 55L)
                     txtInfo.text = if (okTap) "Klik #$clicks D#$hitSlot (${(bestTap.third * 100).toInt()}%)" else "Tap gagal!"
-                    if (running) handler.postDelayed(this, 320L)
+                    if (running) handler.postDelayed(this, 350L)
                     return
                 } else {
                     txtInfo.text = "Tidak ada (${(maxSeen * 100).toInt()}%) | Klik:$clicks"
@@ -364,16 +378,16 @@ class FloatingMacroService : Service() {
         val sHeight = scr.height
         if (tw < 8 || th < 8 || sWidth < tw || sHeight < th) return Triple(sw / 2f, sh / 2f, 0.0)
 
-        val x0 = (tw * 0.15f).toInt().coerceAtLeast(0)
-        val x1 = (tw * 0.85f).toInt().coerceAtMost(tw - 1)
-        val y0 = (th * 0.15f).toInt().coerceAtLeast(0)
-        val y1 = (th * 0.85f).toInt().coerceAtMost(th - 1)
+        val x0 = (tw * 0.08f).toInt().coerceAtLeast(0)
+        val x1 = (tw * 0.92f).toInt().coerceAtMost(tw - 1)
+        val y0 = (th * 0.08f).toInt().coerceAtLeast(0)
+        val y1 = (th * 0.92f).toInt().coerceAtMost(th - 1)
         if (x1 <= x0 || y1 <= y0) return Triple(sw / 2f, sh / 2f, 0.0)
 
-        val pts = ArrayList<Pair<Int, Int>>(25)
-        for (gy in 0..4) {
-            for (gx in 0..4) {
-                pts.add(Pair(x0 + ((x1 - x0) * gx) / 4, y0 + ((y1 - y0) * gy) / 4))
+        val pts = ArrayList<Pair<Int, Int>>(81)
+        for (gy in 0..8) {
+            for (gx in 0..8) {
+                pts.add(Pair(x0 + ((x1 - x0) * gx) / 8, y0 + ((y1 - y0) * gy) / 8))
             }
         }
         val cols = IntArray(pts.size) { idx -> tpl.getPixel(pts[idx].first, pts[idx].second) }
@@ -401,26 +415,26 @@ class FloatingMacroService : Service() {
         while (y <= sHeight - th) {
             var x = 0
             while (x <= sWidth - tw) {
-                val (ratio, avg) = evalAt(x, y, 78)
-                if (avg <= 26.0 && (ratio > bestCoarse || (ratio == bestCoarse && avg < bestCoarseAvg))) {
+                val (ratio, avg) = evalAt(x, y, 65)
+                if (avg <= 20.0 && (ratio > bestCoarse || (ratio == bestCoarse && avg < bestCoarseAvg))) {
                     bestCoarse = ratio
                     bestCoarseAvg = avg
                     coarseX = x
                     coarseY = y
                 }
-                x += 4
+                x += 3
             }
-            y += 4
+            y += 3
         }
-        if (bestCoarse < 0.72) return Triple(sw / 2f, sh / 2f, bestCoarse)
+        if (bestCoarse < 0.78) return Triple(sw / 2f, sh / 2f, bestCoarse)
 
         var bestFine = -1.0
         var bestFineAvg = 999.0
         var fineX = coarseX
         var fineY = coarseY
-        for (ry in (coarseY - 8).coerceAtLeast(0)..(coarseY + 8).coerceAtMost(sHeight - th)) {
-            for (rx in (coarseX - 8).coerceAtLeast(0)..(coarseX + 8).coerceAtMost(sWidth - tw)) {
-                val (ratio, avg) = evalAt(rx, ry, 62)
+        for (ry in (coarseY - 10).coerceAtLeast(0)..(coarseY + 10).coerceAtMost(sHeight - th)) {
+            for (rx in (coarseX - 10).coerceAtLeast(0)..(coarseX + 10).coerceAtMost(sWidth - tw)) {
+                val (ratio, avg) = evalAt(rx, ry, 48)
                 if (ratio > bestFine || (ratio == bestFine && avg < bestFineAvg)) {
                     bestFine = ratio
                     bestFineAvg = avg
@@ -429,7 +443,7 @@ class FloatingMacroService : Service() {
                 }
             }
         }
-        if (bestFine < 0.85 || bestFineAvg > 22.0) {
+        if (bestFine < 0.88 || bestFineAvg > 15.0) {
             return Triple(sw / 2f, sh / 2f, bestFine.coerceAtLeast(0.0))
         }
 

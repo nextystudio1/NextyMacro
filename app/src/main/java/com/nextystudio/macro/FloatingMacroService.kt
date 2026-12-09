@@ -277,7 +277,7 @@ class FloatingMacroService : Service() {
                     if (!running) break
                     val eval = evaluateBest(frame, drafts[i].bitmap)
                     if (eval.third > maxSeen) maxSeen = eval.third
-                    if (eval.third >= 0.78 && (bestTap == null || eval.third > bestTap.third)) {
+                    if (eval.third >= 0.62 && (bestTap == null || eval.third > bestTap.third)) {
                         hitSlot = i + 1; bestTap = eval
                     }
                 }
@@ -319,7 +319,7 @@ class FloatingMacroService : Service() {
         while (y <= sHeight - th) {
             var x = 0
             while (x <= sWidth - tw) {
-                val sim = scoreAt(x, y, 75)
+                val sim = scoreAt(x, y, 100)
                 if (sim > best) { best = sim; bestX = x; bestY = y }
                 x += 5
             }
@@ -328,12 +328,12 @@ class FloatingMacroService : Service() {
         var fineBest = -1.0; var fineX = bestX; var fineY = bestY
         for (ry in (bestY - 8).coerceAtLeast(0)..(bestY + 8).coerceAtMost(sHeight - th)) {
             for (rx in (bestX - 8).coerceAtLeast(0)..(bestX + 8).coerceAtMost(sWidth - tw)) {
-                val fSim = scoreAt(rx, ry, 60)
+                val fSim = scoreAt(rx, ry, 90)
                 if (fSim > fineBest) { fineBest = fSim; fineX = rx; fineY = ry }
             }
         }
         val finalScore = if (fineBest > best) fineBest else best
-        if (finalScore < 0.78) return Triple(sw / 2f, sh / 2f, finalScore)
+        if (finalScore < 0.62) return Triple(sw / 2f, sh / 2f, finalScore)
         return Triple(
             (((fineX + tw * 0.5f) / sWidth.toFloat()) * sw.toFloat()).coerceIn(1f, (sw - 1).toFloat()),
             (((fineY + th * 0.5f) / sHeight.toFloat()) * sh.toFloat()).coerceIn(1f, (sh - 1).toFloat()),

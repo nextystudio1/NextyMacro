@@ -126,6 +126,7 @@ class FloatingMacroService : Service() {
             clicks = 0
             btnRun.text = "■ STOP"
             txtInfo.text = "RUN aktif (${drafts.size} draft)..."
+            handler.removeCallbacksAndMessages(null)
             handler.post(loop)
         }
         bubble.findViewById<Button>(R.id.btnCloseAll).setOnClickListener { stopSelf() }
@@ -317,7 +318,7 @@ class FloatingMacroService : Service() {
             val acc = MacroAccessibilityService.instance
             if (drafts.isEmpty() || acc == null) {
                 txtInfo.text = if (acc == null) "Acc=NULL! Aktifkan Accessibility" else "Draft kosong"
-                handler.postDelayed(this, 600L)
+                if (running) handler.postDelayed(this, 600L)
                 return
             }
             val frame = snapFrame()
@@ -327,9 +328,10 @@ class FloatingMacroService : Service() {
                 var maxSeen = 0.0
 
                 for (i in drafts.indices) {
+                    if (!running) break
                     val eval = evaluateBest(frame, drafts[i].bitmap)
                     if (eval.third > maxSeen) maxSeen = eval.third
-                    if (eval.third >= 0.82) {
+                    if (eval.third >= 0.72) {
                         if (bestTap == null || eval.third > bestTap.third) {
                             hitSlot = i + 1
                             bestTap = eval
@@ -338,6 +340,7 @@ class FloatingMacroService : Service() {
                 }
                 frame.recycle()
 
+                if (!running) return
                 val pctSeen = (maxSeen * 100).toInt()
                 if (hitSlot != null && bestTap != null) {
                     clicks++
@@ -346,7 +349,7 @@ class FloatingMacroService : Service() {
                     val scorePct = (bestTap.third * 100).toInt()
                     acc.performTap(tx, ty, 70L)
                     txtInfo.text = "Klik #$clicks D#${hitSlot} ($scorePct%) @${tx.toInt()},${ty.toInt()}"
-                    handler.postDelayed(this, 900L)
+                    if (running) handler.postDelayed(this, 850L)
                     return
                 } else {
                     txtInfo.text = "Scan max:${pctSeen}% | Klik:$clicks"
@@ -354,7 +357,7 @@ class FloatingMacroService : Service() {
             } else {
                 txtInfo.text = "Frame=NULL (mp=${mp != null}) Klik:$clicks"
             }
-            handler.postDelayed(this, 450L)
+            if (running) handler.postDelayed(this, 450L)
         }
     }
 
@@ -366,10 +369,10 @@ class FloatingMacroService : Service() {
         if (tw <= 0 || th <= 0 || sWidth < tw || sHeight < th) return Triple(sw / 2f, sh / 2f, 0.0)
 
         val pts = mutableListOf<Pair<Int, Int>>()
-        for (gy in 1..5) {
-            for (gx in 1..5) {
-                val px = ((tw * gx) / 6).coerceIn(0, tw - 1)
-                val py = ((th * gy) / 6).coerceIn(0, th - 1)
+        for (gy in 1..4) {
+            for (gx in 1..4) {
+                val px = ((tw * gx) / 5).coerceIn(0, tw - 1)
+                val py = ((th * gy) / 5).coerceIn(0, th - 1)
                 pts.add(Pair(px, py))
             }
         }
@@ -379,7 +382,7 @@ class FloatingMacroService : Service() {
         var bestX = 0
         var bestY = 0
 
-        val step = 2
+        val step = 4
         var y = 0
         while (y <= sHeight - th) {
             var x = 0
@@ -391,7 +394,7 @@ class FloatingMacroService : Service() {
                     val diff = abs(Color.red(px) - Color.red(c)) +
                         abs(Color.green(px) - Color.green(c)) +
                         abs(Color.blue(px) - Color.blue(c))
-                    if (diff <= 65) ok++
+                    if (diff <= 95) ok++
                 }
                 val sim = ok.toDouble() / pts.size
                 if (sim > best) {
@@ -415,7 +418,7 @@ class FloatingMacroService : Service() {
 
     private fun stopLoop() {
         running = false
-        handler.removeCallbacks(loop)
+        handler.removeCallbacksAndMessages(null)
         btnRun.text = "▶ RUN"
         txtInfo.text = "STOP (Total klik: $clicks)"
     }

@@ -277,7 +277,7 @@ class FloatingMacroService : Service() {
                     if (!running) break
                     val eval = evaluateBest(frame, drafts[i].bitmap)
                     if (eval.third > maxSeen) maxSeen = eval.third
-                    if (eval.third >= 0.62 && (bestTap == null || eval.third > bestTap.third)) {
+                    if (eval.third >= 0.88 && (bestTap == null || eval.third > bestTap.third)) {
                         hitSlot = i + 1; bestTap = eval
                     }
                 }
@@ -319,16 +319,16 @@ class FloatingMacroService : Service() {
         while (y <= sHeight - th) {
             var x = 0
             while (x <= sWidth - tw) {
-                val sim = scoreAt(x, y, 100)
+                val sim = scoreAt(x, y, 52)
                 if (sim > best) { best = sim; bestX = x; bestY = y }
-                x += 5
+                x += 4
             }
-            y += 5
+            y += 4
         }
         var fineBest = -1.0; var fineX = bestX; var fineY = bestY
         for (ry in (bestY - 8).coerceAtLeast(0)..(bestY + 8).coerceAtMost(sHeight - th)) {
             for (rx in (bestX - 8).coerceAtLeast(0)..(bestX + 8).coerceAtMost(sWidth - tw)) {
-                val fSim = scoreAt(rx, ry, 90)
+                val fSim = scoreAt(rx, ry, 42)
                 if (fSim > fineBest) { fineBest = fSim; fineX = rx; fineY = ry }
             }
         }

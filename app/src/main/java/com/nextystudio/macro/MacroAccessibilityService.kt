@@ -22,14 +22,22 @@ class MacroAccessibilityService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onDestroy() {
-        instance = null
+        if (instance === this) {
+            instance = null
+        }
         super.onDestroy()
     }
 
-    fun performTap(x: Float, y: Float, durationMs: Long = 65L) {
-        val path = Path().apply { moveTo(x, y) }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceAtLeast(20L))
-        val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        dispatchGesture(gesture, null, null)
+    fun performTap(x: Float, y: Float, durationMs: Long = 50L): Boolean {
+        val safeX = x.coerceAtLeast(1f)
+        val safeY = y.coerceAtLeast(1f)
+        val path = Path().apply {
+            moveTo(safeX, safeY)
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceIn(20L, 300L))
+        val gesture = GestureDescription.Builder()
+            .addStroke(stroke)
+            .build()
+        return dispatchGesture(gesture, null, null)
     }
 }

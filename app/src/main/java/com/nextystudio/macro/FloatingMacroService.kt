@@ -331,7 +331,7 @@ class FloatingMacroService : Service() {
                     if (!running) break
                     val eval = evaluateBest(frame, drafts[i].bitmap)
                     if (eval.third > maxSeen) maxSeen = eval.third
-                    if (eval.third >= 0.72) {
+                    if (eval.third >= 0.65) {
                         if (bestTap == null || eval.third > bestTap.third) {
                             hitSlot = i + 1
                             bestTap = eval
@@ -347,8 +347,8 @@ class FloatingMacroService : Service() {
                     val tx = bestTap.first
                     val ty = bestTap.second
                     val scorePct = (bestTap.third * 100).toInt()
-                    acc.performTap(tx, ty, 70L)
-                    txtInfo.text = "Klik #$clicks D#${hitSlot} ($scorePct%) @${tx.toInt()},${ty.toInt()}"
+                    val okTap = acc.performTap(tx, ty, 50L)
+                    txtInfo.text = if (okTap) "Klik #$clicks D#${hitSlot} ($scorePct%) @${tx.toInt()},${ty.toInt()}" else "Tap gagal! Cek Aksesibilitas"
                     if (running) handler.postDelayed(this, 850L)
                     return
                 } else {
@@ -394,7 +394,7 @@ class FloatingMacroService : Service() {
                     val diff = abs(Color.red(px) - Color.red(c)) +
                         abs(Color.green(px) - Color.green(c)) +
                         abs(Color.blue(px) - Color.blue(c))
-                    if (diff <= 95) ok++
+                    if (diff <= 115) ok++
                 }
                 val sim = ok.toDouble() / pts.size
                 if (sim > best) {

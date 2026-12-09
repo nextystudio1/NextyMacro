@@ -1,12 +1,22 @@
 package com.nextystudio.macro
 
+import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Point
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -18,34 +28,40 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.TextView
-import org.json.JSONArray
-import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import kotlin.math.abs
 
 class FloatingMacroService : Service() {
+
+    private data class DraftItem(val id: Long, val file: File, var bitmap: Bitmap)
 
     private lateinit var windowManager: WindowManager
     private lateinit var bubbleView: View
     private lateinit var txtInfo: TextView
-    private lateinit var txtStepsPreview: TextView
+    private lateinit var txtDraftSlot: TextView
     private lateinit var btnRun: Button
-    private lateinit var btnRec: Button
 
     private var markerView: View? = null
     private var markerParams: WindowManager.LayoutParams? = null
 
-    private var isRecording = false
-    private var isRunningLoop = false
-    private var loopCount = 0
-    private var lastEventTimeMs = 0L
-    private var swipeStartX: Float? = null
-    private var swipeStartY: Float? = null
+    private var mediaProjection: MediaProjection? = null
+    private var virtualDisplay: VirtualDisplay? = null
+    private var imageReader: ImageReader? = null
 
-    private val tempSteps = mutableListOf<JSONObject>()
-    private var activeSteps = listOf<JSONObject>()
+    private var isRunning = false
+    private var replaceMode = false
+    private var clickCount = 0
+    private var selectedIndex = 0
+    private val drafts = mutableListOf<DraftItem>()
     private val handler = Handler(Looper.getMainLooper())
 
     private var screenW = 1080
     private var screenH = 1920
+    private var screenDpi = 320
+
+    private val draftsDir: File
+        get() = File(filesDir, "drafts").apply { if (!exists()) mkdirs() }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -56,15 +72,15 @@ class FloatingMacroService : Service() {
         val dm = resources.displayMetrics
         screenW = dm.widthPixels
         screenH = dm.heightPixels
+        screenDpi = dm.densityDpi
 
-        loadSavedSteps()
+        loadDraftsFromDisk()
 
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         bubbleView = LayoutInflater.from(this).inflate(R.layout.overlay_bubble, null)
         txtInfo = bubbleView.findViewById(R.id.txtInfo)
-        txtStepsPreview = bubbleView.findViewById(R.id.txtStepsPreview)
-        btnRun = bubbleView.findViewById(R.id.btnRunLoop)
-        btnRec = bubbleView.findViewById(R.id.btnRec)
+        txtDraftSlot = bubbleView.findViewById(R.id.txtDraftSlot)
+        btnRun = bubbleView.findViewById(R.id.btnRunImg)
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -74,81 +90,123 @@ class FloatingMacroService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 20
+            x = 16
             y = 200
         }
 
         setupDrag(bubbleView, params)
         windowManager.addView(bubbleView, params)
-        refreshPreviewText()
+        updateSlotLabel()
 
-        btnRec.setOnClickListener {
-            if (isRunningLoop) stopLoop()
-            isRecording = true
-            tempSteps.clear()
-            swipeStartX = null
-            swipeStartY = null
-            lastEventTimeMs = System.currentTimeMillis()
-            btnRec.text = "⏺ REC..."
+        bubbleView.findViewById<Button>(R.id.btnPrevDraft).setOnClickListener {
+            if (drafts.isEmpty()) return@setOnClickListener
+            selectedIndex = if (selectedIndex - 1 < 0) drafts.size - 1 else selectedIndex - 1
+            updateSlotLabel()
+            txtInfo.text = "Pilih Draft #${selectedIndex + 1}"
+        }
+
+        bubbleView.findViewById<Button>(R.id.btnNextDraft).setOnClickListener {
+            if (drafts.isEmpty()) return@setOnClickListener
+            selectedIndex = (selectedIndex + 1) % drafts.size
+            updateSlotLabel()
+            txtInfo.text = "Pilih Draft #${selectedIndex + 1}"
+        }
+
+        bubbleView.findViewById<Button>(R.id.btnSnapImg).setOnClickListener {
+            if (isRunning) stopSearchLoop()
+            if (mediaProjection == null) {
+                txtInfo.text = "Buka NextyMacro lalu tekan tombol 3 (izin layar)"
+                return@setOnClickListener
+            }
+            replaceMode = false
             showMarker()
-            txtInfo.text = "Geser ✚ ke tombol -> tekan + TAP (atau + SWIPE 2x)"
-            refreshPreviewText()
+            txtInfo.text = "Geser [ ✚ ] lalu tekan AMBIL IMG (tambah draft baru)"
         }
 
-        bubbleView.findViewById<Button>(R.id.btnSaveRec).setOnClickListener {
-            isRecording = false
-            btnRec.text = "⏺ REC"
+        bubbleView.findViewById<Button>(R.id.btnReplaceDraft).setOnClickListener {
+            if (isRunning) stopSearchLoop()
+            if (drafts.isEmpty() || selectedIndex !in drafts.indices) {
+                txtInfo.text = "Belum ada draft untuk diganti. Tekan + SNAP dulu"
+                return@setOnClickListener
+            }
+            if (mediaProjection == null) {
+                txtInfo.text = "Buka NextyMacro lalu tekan tombol 3 (izin layar)"
+                return@setOnClickListener
+            }
+            replaceMode = true
+            showMarker()
+            txtInfo.text = "Geser [ ✚ ] lalu tekan AMBIL IMG (ganti Draft #${selectedIndex + 1})"
+        }
+
+        bubbleView.findViewById<Button>(R.id.btnDelDraft).setOnClickListener {
+            if (isRunning) stopSearchLoop()
             removeMarker()
-            if (tempSteps.isNotEmpty()) {
-                activeSteps = tempSteps.toList()
-                saveStepsToPrefs(activeSteps)
-                txtInfo.text = "Tersimpan! Tekan ▶ RUN untuk mengulang"
-            } else {
-                txtInfo.text = "Belum ada langkah! Tekan REC lalu + TAP"
+            if (drafts.isEmpty() || selectedIndex !in drafts.indices) {
+                txtInfo.text = "Tidak ada draft untuk dihapus"
+                return@setOnClickListener
             }
-            refreshPreviewText()
-        }
+            val removedNum = selectedIndex + 1
+            val item = drafts.removeAt(selectedIndex)
+            item.bitmap.recycle()
+            if (item.file.exists()) item.file.delete()
 
-        bubbleView.findViewById<Button>(R.id.btnDelRec).setOnClickListener {
-            if (isRunningLoop) stopLoop()
-            if (isRecording) {
-                tempSteps.clear()
-                swipeStartX = null
-                swipeStartY = null
-                lastEventTimeMs = System.currentTimeMillis()
-                txtInfo.text = "Draft dihapus. Geser ✚ lalu rekam ulang"
-                refreshPreviewText()
-            } else {
-                activeSteps = emptyList()
-                tempSteps.clear()
-                saveStepsToPrefs(emptyList())
-                txtInfo.text = "Rekaman dihapus! Tekan REC untuk ganti baru"
-                refreshPreviewText()
+            if (drafts.isEmpty()) {
+                selectedIndex = 0
+            } else if (selectedIndex >= drafts.size) {
+                selectedIndex = drafts.size - 1
             }
+            updateSlotLabel()
+            txtInfo.text = "Draft #$removedNum dihapus! Draft lain tetap aman"
         }
 
         btnRun.setOnClickListener {
-            if (isRunningLoop) {
-                stopLoop()
+            if (isRunning) {
+                stopSearchLoop()
             } else {
-                if (activeSteps.isEmpty()) loadSavedSteps()
-                if (activeSteps.isEmpty()) {
-                    txtInfo.text = "Kosong! Tekan REC -> + TAP -> SAVE dulu"
+                if (drafts.isEmpty()) {
+                    txtInfo.text = "Belum ada draft! Tekan + SNAP dulu"
                     return@setOnClickListener
                 }
-                isRecording = false
-                btnRec.text = "⏺ REC"
+                if (mediaProjection == null || MacroAccessibilityService.instance == null) {
+                    txtInfo.text = "Pastikan Overlay, Accessibility & Izin Layar aktif"
+                    return@setOnClickListener
+                }
                 removeMarker()
-                isRunningLoop = true
-                loopCount = 0
+                isRunning = true
+                clickCount = 0
                 btnRun.text = "■ STOP"
-                runStepAt(0)
+                txtInfo.text = "Scanning ${drafts.size} draft di layar..."
+                handler.post(searchAndClickLoop)
             }
         }
 
         bubbleView.findViewById<Button>(R.id.btnCloseAll).setOnClickListener {
             stopSelf()
         }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val code = intent?.getIntExtra("resultCode", Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
+        val data: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent?.getParcelableExtra("data", Intent::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent?.getParcelableExtra("data")
+        }
+
+        if (code == Activity.RESULT_OK && data != null && mediaProjection == null) {
+            val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            mediaProjection = mgr.getMediaProjection(code, data)
+            imageReader = ImageReader.newInstance(screenW, screenH, PixelFormat.RGBA_8888, 2)
+            virtualDisplay = mediaProjection?.createVirtualDisplay(
+                "NextyMacroImgCap",
+                screenW, screenH, screenDpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                imageReader?.surface, null, null
+            )
+            txtInfo.text = "Izin layar aktif! Siap kelola draft atau RUN"
+        }
+        return START_STICKY
     }
 
     private fun overlayType(): Int =
@@ -168,54 +226,54 @@ class FloatingMacroService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = screenW / 2 - 75
-            y = screenH / 2 - 75
+            x = screenW / 2 - 80
+            y = screenH / 2 - 60
         }
         setupDrag(v, p)
 
-        v.findViewById<Button>(R.id.btnCaptureTap).setOnClickListener {
-            val now = System.currentTimeMillis()
-            val waitMs = (now - lastEventTimeMs).coerceIn(150L, 5000L)
-            lastEventTimeMs = now
-
-            if (tempSteps.isNotEmpty()) {
-                tempSteps.add(JSONObject().put("type", "sleep").put("ms", waitMs))
+        v.findViewById<Button>(R.id.btnDoSnap).setOnClickListener {
+            val frame = captureScreenBitmap()
+            if (frame == null) {
+                txtInfo.text = "Gagal ambil frame layar, coba lagi"
+                return@setOnClickListener
             }
-            val tx = (p.x + v.width / 2).coerceIn(1, screenW - 1)
-            val ty = (p.y + v.height / 2).coerceIn(1, screenH - 1)
-            tempSteps.add(JSONObject().put("type", "tap").put("x", tx).put("y", ty))
-            txtInfo.text = "Tambah TAP ($tx, $ty). Lanjut atau tekan SAVE"
-            refreshPreviewText()
+            val cx = (p.x + v.width / 2).coerceIn(0, frame.width - 1)
+            val cy = (p.y + v.height / 2).coerceIn(0, frame.height - 1)
+            val cropW = 110
+            val cropH = 70
+            val x0 = (cx - cropW / 2).coerceIn(0, (frame.width - 1).coerceAtLeast(0))
+            val y0 = (cy - cropH / 2).coerceIn(0, (frame.height - 1).coerceAtLeast(0))
+            val w = cropW.coerceAtMost(frame.width - x0).coerceAtLeast(16)
+            val h = cropH.coerceAtMost(frame.height - y0).coerceAtLeast(16)
+
+            val cropped = Bitmap.createBitmap(frame, x0, y0, w, h)
+            frame.recycle()
+
+            if (replaceMode && selectedIndex in drafts.indices) {
+                val target = drafts[selectedIndex]
+                saveBitmapToFile(cropped, target.file)
+                target.bitmap.recycle()
+                target.bitmap = cropped
+                removeMarker()
+                updateSlotLabel()
+                txtInfo.text = "Draft #${selectedIndex + 1} berhasil diganti!"
+            } else {
+                val id = System.currentTimeMillis()
+                val outFile = File(draftsDir, "draft_$id.png")
+                saveBitmapToFile(cropped, outFile)
+                drafts.add(DraftItem(id, outFile, cropped))
+                selectedIndex = drafts.size - 1
+                removeMarker()
+                updateSlotLabel()
+                txtInfo.text = "Draft #${selectedIndex + 1} ditambahkan!"
+            }
+            replaceMode = false
         }
 
-        v.findViewById<Button>(R.id.btnCaptureSwipe).setOnClickListener {
-            val sx = (p.x + v.width / 2).coerceIn(1, screenW - 1).toFloat()
-            val sy = (p.y + v.height / 2).coerceIn(1, screenH - 1).toFloat()
-            if (swipeStartX == null || swipeStartY == null) {
-                swipeStartX = sx
-                swipeStartY = sy
-                txtInfo.text = "Awal SWIPE (${sx.toInt()},${sy.toInt()}). Geser ✚ lalu tekan + SWIPE"
-            } else {
-                val now = System.currentTimeMillis()
-                val waitMs = (now - lastEventTimeMs).coerceIn(150L, 5000L)
-                lastEventTimeMs = now
-                if (tempSteps.isNotEmpty()) {
-                    tempSteps.add(JSONObject().put("type", "sleep").put("ms", waitMs))
-                }
-                tempSteps.add(
-                    JSONObject()
-                        .put("type", "swipe")
-                        .put("x1", swipeStartX)
-                        .put("y1", swipeStartY)
-                        .put("x2", sx)
-                        .put("y2", sy)
-                        .put("ms", 300)
-                )
-                swipeStartX = null
-                swipeStartY = null
-                txtInfo.text = "Tambah SWIPE -> (${sx.toInt()},${sy.toInt()}). Lanjut atau SAVE"
-                refreshPreviewText()
-            }
+        v.findViewById<Button>(R.id.btnCancelSnap).setOnClickListener {
+            replaceMode = false
+            removeMarker()
+            txtInfo.text = "Batal ambil gambar"
         }
 
         markerView = v
@@ -231,105 +289,158 @@ class FloatingMacroService : Service() {
         markerParams = null
     }
 
-    private fun refreshPreviewText() {
-        val src = if (isRecording) tempSteps else activeSteps
-        val items = mutableListOf<String>()
-        var idx = 1
-        for (s in src) {
-            when (s.optString("type")) {
-                "tap" -> {
-                    items.add("#$idx TAP(${s.optInt("x")},${s.optInt("y")})")
-                    idx++
-                }
-                "swipe" -> {
-                    items.add("#$idx SWIPE(${s.optInt("x1")},${s.optInt("y1")}->${s.optInt("x2")},${s.optInt("y2")})")
-                    idx++
-                }
+    private val searchAndClickLoop = object : Runnable {
+        override fun run() {
+            if (!isRunning) return
+            val acc = MacroAccessibilityService.instance
+            if (drafts.isEmpty() || acc == null) {
+                handler.postDelayed(this, 600L)
+                return
             }
+
+            val frame = captureScreenBitmap()
+            if (frame != null) {
+                var clickedSlot: Int? = null
+                var clickedPt: Point? = null
+
+                for (idx in drafts.indices) {
+                    val found = findBitmapOnScreen(frame, drafts[idx].bitmap)
+                    if (found != null) {
+                        clickedSlot = idx + 1
+                        clickedPt = found
+                        break
+                    }
+                }
+                frame.recycle()
+
+                if (clickedSlot != null && clickedPt != null) {
+                    clickCount++
+                    acc.performTap(clickedPt.x.toFloat(), clickedPt.y.toFloat(), 65L)
+                    txtInfo.text = "Draft #$clickedSlot MUNCUL! Klik #$clickCount"
+                    handler.postDelayed(this, 750L)
+                    return
+                } else {
+                    txtInfo.text = "Belum muncul (Klik: $clickCount)"
+                }
+            } else {
+                txtInfo.text = "Menunggu frame layar..."
+            }
+
+            handler.postDelayed(this, 450L)
         }
-        val prefix = if (isRecording) "Draft (${items.size}): " else "Tersimpan (${items.size}): "
-        txtStepsPreview.text = if (items.isEmpty()) "Langkah: (kosong)" else prefix + items.joinToString(" | ")
     }
 
-    private fun runStepAt(index: Int) {
-        if (!isRunningLoop) return
-        val acc = MacroAccessibilityService.instance
-        if (acc == null) {
-            txtInfo.text = "Aktifkan Accessibility dulu!"
-            handler.postDelayed({ runStepAt(index) }, 1000L)
-            return
-        }
+    private fun findBitmapOnScreen(screen: Bitmap, tpl: Bitmap): Point? {
+        val tw = tpl.width
+        val th = tpl.height
+        val sw = screen.width
+        val sh = screen.height
+        if (tw <= 0 || th <= 0 || sw < tw || sh < th) return null
 
-        if (activeSteps.isEmpty()) {
-            stopLoop()
-            return
-        }
+        val step = 12
+        val minSimilarity = 0.85
 
-        if (index >= activeSteps.size) {
-            loopCount++
-            runStepAt(0)
-            return
-        }
+        val samplePts = listOf(
+            Point(0, 0),
+            Point((tw - 1).coerceAtLeast(0), 0),
+            Point(0, (th - 1).coerceAtLeast(0)),
+            Point((tw - 1).coerceAtLeast(0), (th - 1).coerceAtLeast(0)),
+            Point(tw / 2, th / 2)
+        )
+        val tplColors = samplePts.map { tpl.getPixel(it.x, it.y) }
 
-        val step = activeSteps[index]
-        val type = step.optString("type")
-        var nextWait = 120L
+        var bestScore = -1.0
+        var bestCenter: Point? = null
 
-        when (type) {
-            "tap" -> {
-                val x = step.optDouble("x", 540.0).toFloat()
-                val y = step.optDouble("y", 1000.0).toFloat()
-                acc.performTap(x, y, 60L)
-                txtInfo.text = "LOOP #${loopCount + 1} | TAP (${x.toInt()},${y.toInt()})"
+        var y = 0
+        while (y <= sh - th) {
+            var x = 0
+            while (x <= sw - tw) {
+                var matchedSamples = 0
+                for (i in samplePts.indices) {
+                    val sp = samplePts[i]
+                    val scrPx = screen.getPixel(x + sp.x, y + sp.y)
+                    val tplPx = tplColors[i]
+                    val diff = abs(Color.red(scrPx) - Color.red(tplPx)) +
+                        abs(Color.green(scrPx) - Color.green(tplPx)) +
+                        abs(Color.blue(scrPx) - Color.blue(tplPx))
+                    if (diff <= 75) {
+                        matchedSamples++
+                    }
+                }
+                val sim = matchedSamples.toDouble() / samplePts.size.toDouble()
+                if (sim > bestScore) {
+                    bestScore = sim
+                    bestCenter = Point(x + tw / 2, y + th / 2)
+                }
+                x += step
             }
-            "swipe" -> {
-                acc.performSwipe(
-                    step.optDouble("x1", 540.0).toFloat(),
-                    step.optDouble("y1", 1300.0).toFloat(),
-                    step.optDouble("x2", 540.0).toFloat(),
-                    step.optDouble("y2", 800.0).toFloat(),
-                    step.optLong("ms", 300L)
-                )
-                txtInfo.text = "LOOP #${loopCount + 1} | SWIPE"
-                nextWait = 260L
-            }
-            "sleep" -> {
-                nextWait = step.optLong("ms", 300L).coerceIn(80L, 10000L)
-            }
+            y += step
         }
 
-        handler.postDelayed({ runStepAt(index + 1) }, nextWait)
+        return if (bestScore >= minSimilarity) bestCenter else null
     }
 
-    private fun stopLoop() {
-        isRunningLoop = false
-        handler.removeCallbacksAndMessages(null)
+    private fun stopSearchLoop() {
+        isRunning = false
+        handler.removeCallbacks(searchAndClickLoop)
         btnRun.text = "▶ RUN"
-        txtInfo.text = "STOP (Selesai $loopCount putaran)"
+        txtInfo.text = "STOP (Total klik: $clickCount)"
     }
 
-    private fun saveStepsToPrefs(list: List<JSONObject>) {
-        val arr = JSONArray()
-        list.forEach { arr.put(it) }
-        getSharedPreferences("nexty_macro", Context.MODE_PRIVATE)
-            .edit()
-            .putString("recorded_steps", arr.toString())
-            .apply()
+    private fun saveBitmapToFile(bmp: Bitmap, outFile: File) {
+        try {
+            FileOutputStream(outFile).use { out ->
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+        } catch (_: Exception) {}
     }
 
-    private fun loadSavedSteps() {
-        val raw = getSharedPreferences("nexty_macro", Context.MODE_PRIVATE)
-            .getString("recorded_steps", "[]") ?: "[]"
-        val arr = JSONArray(raw)
-        val out = mutableListOf<JSONObject>()
-        for (i in 0 until arr.length()) {
-            out.add(arr.getJSONObject(i))
+    private fun loadDraftsFromDisk() {
+        drafts.forEach { it.bitmap.recycle() }
+        drafts.clear()
+        val files = draftsDir.listFiles { f -> f.isFile && f.name.endsWith(".png") }
+            ?.sortedBy { it.name } ?: emptyList()
+        for (f in files) {
+            val bmp = BitmapFactory.decodeFile(f.absolutePath)
+            if (bmp != null) {
+                drafts.add(DraftItem(f.lastModified(), f, bmp))
+            }
         }
-        activeSteps = out
+        selectedIndex = if (drafts.isEmpty()) 0 else 0
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        return START_STICKY
+    private fun updateSlotLabel() {
+        if (drafts.isEmpty()) {
+            txtDraftSlot.text = "Draft 0/0"
+        } else {
+            selectedIndex = selectedIndex.coerceIn(0, drafts.size - 1)
+            txtDraftSlot.text = "Draft ${selectedIndex + 1}/${drafts.size}"
+        }
+    }
+
+    private fun captureScreenBitmap(): Bitmap? {
+        val img = imageReader?.acquireLatestImage() ?: return null
+        return try {
+            val plane = img.planes[0]
+            val buffer = plane.buffer
+            val pixelStride = plane.pixelStride
+            val rowStride = plane.rowStride
+            val rowPadding = rowStride - pixelStride * screenW
+            val fullBmp = Bitmap.createBitmap(
+                screenW + rowPadding / pixelStride,
+                screenH,
+                Bitmap.Config.ARGB_8888
+            )
+            fullBmp.copyPixelsFromBuffer(buffer)
+            val clean = Bitmap.createBitmap(fullBmp, 0, 0, screenW, screenH)
+            fullBmp.recycle()
+            clean
+        } catch (_: Exception) {
+            null
+        } finally {
+            img.close()
+        }
     }
 
     private fun setupDrag(view: View, params: WindowManager.LayoutParams) {
@@ -360,19 +471,19 @@ class FloatingMacroService : Service() {
     private fun startForegroundNotif() {
         val chId = "nexty_macro_ch"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val ch = NotificationChannel(chId, "NextyMacro Recorder", NotificationManager.IMPORTANCE_LOW)
+            val ch = NotificationChannel(chId, "NextyMacro Multi-Draft", NotificationManager.IMPORTANCE_LOW)
             getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
         }
         val notif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, chId)
-                .setContentTitle("NextyMacro Recorder")
-                .setContentText("Record, Del, Save & Loop aktif")
+                .setContentTitle("NextyMacro Multi-Draft")
+                .setContentText("Kelola & jalankan draft gambar")
                 .setSmallIcon(android.R.drawable.ic_media_play)
                 .build()
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
-                .setContentTitle("NextyMacro Recorder")
+                .setContentTitle("NextyMacro Multi-Draft")
                 .setSmallIcon(android.R.drawable.ic_media_play)
                 .build()
         }
@@ -380,8 +491,13 @@ class FloatingMacroService : Service() {
     }
 
     override fun onDestroy() {
-        stopLoop()
+        stopSearchLoop()
         removeMarker()
+        drafts.forEach { it.bitmap.recycle() }
+        drafts.clear()
+        virtualDisplay?.release()
+        imageReader?.close()
+        mediaProjection?.stop()
         if (::bubbleView.isInitialized) {
             try { windowManager.removeView(bubbleView) } catch (_: Exception) {}
         }

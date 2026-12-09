@@ -65,141 +65,10 @@ class FloatingMacroService : Service() {
                 vd?.release(); reader?.close()
                 val ir = ImageReader.newInstance(sw, sh, PixelFormat.RGBA_8888, 4)
                 reader = ir
-                vd = mp?.createVirtualDisplay("NextyCap", sw, sh, sdpi,
-                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, ir.surface, null, null)
-            } catch (_: Exception) {}
-        }
-    }
-
-    override fun onCreate() {
-        super.onCreate()
-        startFg()
-        syncMetrics(recreate = false)
-        loadDrafts()
-
-        wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        bubble = LayoutInflater.from(this).inflate(R.layout.overlay_bubble, null)
-        txtInfo = bubble.findViewById(R.id.txtInfo)
-        txtSlot = bubble.findViewById(R.id.txtDraftSlot)
-        btnRun = bubble.findViewById(R.id.btnRunImg)
-
-        val p = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
-            ovType(), WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.START; x = 12; y = 120 }
-
-        drag(bubble, p, allowCorner = true)
-        wm.addView(bubble, p)
-        updateSlot()
-
-        bubble.findViewById<Button>(R.id.btnPrevDraft).setOnClickListener {
-            if (drafts.isEmpty()) return@setOnClickListener
-            slot = if (slot - 1 < 0) drafts.size - 1 else slot - 1; updateSlot()
-            txtInfo.text = "Draft #${slot + 1}"
-        }
-        bubble.findViewById<Button>(R.id.btnNextDraft).setOnClickListener {
-            if (drafts.isEmpty()) return@setOnClickListener
-            slot = (slot + 1) % drafts.size; updateSlot()
-            txtInfo.text = "Draft #${slot + 1}"
-        }
-        bubble.findViewById<Button>(R.id.btnSnapImg).setOnClickListener {
-            if (running) stopLoop(); replaceMode = false; openSeparateSelector()
-            txtInfo.text = "Atur kotak & tekan ✓"
-        }
-        bubble.findViewById<Button>(R.id.btnReplaceDraft).setOnClickListener {
-            if (running) stopLoop()
-            if (drafts.isEmpty()) { txtInfo.text = "Draft kosong"; return@setOnClickListener }
-            replaceMode = true; openSeparateSelector()
-            txtInfo.text = "Ganti Draft #${slot + 1} -> ✓"
-        }
-        bubble.findViewById<Button>(R.id.btnDelDraft).setOnClickListener {
-            if (running) stopLoop(); closeSeparateSelector()
-            if (drafts.isEmpty() || slot !in drafts.indices) return@setOnClickListener
-            val item = drafts.removeAt(slot); item.bitmap.recycle(); item.file.delete()
-            slot = if (drafts.isEmpty()) 0 else slot.coerceAtMost(drafts.size - 1); updateSlot()
-            txtInfo.text = "Draft dihapus"
-        }
-        btnRun.setOnClickListener {
-            if (running) { stopLoop(); return@setOnClickListener }
-            if (drafts.isEmpty()) { txtInfo.text = "Ambil draft dulu"; return@setOnClickListener }
-            if (MacroAccessibilityService.instance == null) { txtInfo.text = "Acc=NULL!"; return@setOnClickListener }
-            syncMetrics(recreate = false)
-            closeSeparateSelector(); running = true; clicks = 0; btnRun.text = "■ STOP"
-            handler.removeCallbacksAndMessages(null); handler.post(loop)
-        }
-        bubble.findViewById<Button>(R.id.btnCloseAll).setOnClickListener { stopSelf() }
-    }
-EO
-cd ~/NextyMacroAPK && cat << 'EOF' > app/src/main/java/com/nextystudio/macro/FloatingMacroService.kt
-package com.nextystudio.macro
-
-import android.app.*
-import android.content.*
-import android.content.res.Configuration
-import android.graphics.*
-import android.hardware.display.*
-import android.media.ImageReader
-import android.media.projection.*
-import android.os.*
-import android.view.*
-import android.widget.*
-import java.io.*
-import kotlin.math.abs
-
-class FloatingMacroService : Service() {
-
-    private data class DraftItem(val file: File, var bitmap: Bitmap)
-
-    private lateinit var wm: WindowManager
-    private lateinit var bubble: View
-    private lateinit var txtInfo: TextView
-    private lateinit var txtSlot: TextView
-    private lateinit var btnRun: Button
-
-    private var boxView: View? = null
-    private var panelView: View? = null
-    private var boxW = 200
-    private var boxH = 140
-
-    private var mp: MediaProjection? = null
-    private var vd: VirtualDisplay? = null
-    private var reader: ImageReader? = null
-
-    private var running = false
-    private var replaceMode = false
-    private var clicks = 0
-    private var slot = 0
-    private val drafts = mutableListOf<DraftItem>()
-    private val handler = Handler(Looper.getMainLooper())
-
-    private var sw = 1080
-    private var sh = 1920
-    private var sdpi = 320
-
-    private val dir: File
-        get() = File(filesDir, "drafts").apply { if (!exists()) mkdirs() }
-
-    override fun onBind(intent: Intent?): IBinder? = null
-
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
-        syncMetrics(recreate = true)
-    }
-
-    private fun syncMetrics(recreate: Boolean) {
-        val dm = resources.displayMetrics
-        val nw = dm.widthPixels.coerceAtLeast(360)
-        val nh = dm.heightPixels.coerceAtLeast(360)
-        val ndpi = dm.densityDpi.coerceAtLeast(160)
-        val changed = (nw != sw || nh != sh)
-        sw = nw; sh = nh; sdpi = ndpi
-        if (recreate && changed && mp != null) {
-            try {
-                vd?.release(); reader?.close()
-                val ir = ImageReader.newInstance(sw, sh, PixelFormat.RGBA_8888, 4)
-                reader = ir
-                vd = mp?.createVirtualDisplay("NextyCap", sw, sh, sdpi,
-                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, ir.surface, null, null)
+                vd = mp?.createVirtualDisplay(
+                    "NextyCap", sw, sh, sdpi,
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, ir.surface, null, null
+                )
             } catch (_: Exception) {}
         }
     }
@@ -280,8 +149,10 @@ class FloatingMacroService : Service() {
                     mp = proj
                     val ir = ImageReader.newInstance(sw, sh, PixelFormat.RGBA_8888, 4)
                     reader = ir
-                    vd = proj.createVirtualDisplay("NextyCap", sw, sh, sdpi,
-                        DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, ir.surface, null, null)
+                    vd = proj.createVirtualDisplay(
+                        "NextyCap", sw, sh, sdpi,
+                        DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, ir.surface, null, null
+                    )
                     txtInfo.text = "Siap! +SNAP atau ▶RUN"
                 }
             } catch (_: Exception) {}
@@ -300,14 +171,27 @@ class FloatingMacroService : Service() {
         val bv = LayoutInflater.from(this).inflate(R.layout.overlay_box_only, null)
         val boxContainer = bv.findViewById<FrameLayout>(R.id.boxContainer)
         val handle = bv.findViewById<TextView>(R.id.boxResizeHandle)
-        val bp = WindowManager.LayoutParams(boxW, boxH, ovType(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.START; x = ((sw - boxW) / 2).coerceAtLeast(16); y = ((sh - boxH) / 4).coerceAtLeast(24) }
+        val bp = WindowManager.LayoutParams(
+            boxW, boxH, ovType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = ((sw - boxW) / 2).coerceAtLeast(16)
+            y = ((sh - boxH) / 4).coerceIn(16, (sh - boxH - 24).coerceAtLeast(16))
+        }
         val pv = LayoutInflater.from(this).inflate(R.layout.overlay_control_panel, null)
-        val txtXY = pv.findViewById<TextView>(R.id.txtCoordXY); val txtWH = pv.findViewById<TextView>(R.id.txtSizeWH)
-        val pp = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, ovType(),
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.START; x = 16; y = ((sh * 3) / 5).coerceIn(16, (sh - 210).coerceAtLeast(16)) }
+        val txtXY = pv.findViewById<TextView>(R.id.txtCoordXY)
+        val txtWH = pv.findViewById<TextView>(R.id.txtSizeWH)
+        val pp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, ovType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 16
+            y = ((sh * 3) / 5).coerceIn(16, (sh - 210).coerceAtLeast(16))
+        }
 
         fun syncBox() {
             boxContainer.layoutParams = FrameLayout.LayoutParams(boxW, boxH)

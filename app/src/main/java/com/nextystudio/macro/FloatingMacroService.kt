@@ -78,19 +78,19 @@ class FloatingMacroService : Service() {
             if (drafts.isEmpty()) return@setOnClickListener
             slot = if (slot - 1 < 0) drafts.size - 1 else slot - 1
             updateSlot()
-            txtInfo.text = "Draft #${slot + 1} dipilih (${drafts[slot].bitmap.width}x${drafts[slot].bitmap.height})"
+            txtInfo.text = "Draft #${slot + 1} (${drafts[slot].bitmap.width}x${drafts[slot].bitmap.height})"
         }
         bubble.findViewById<Button>(R.id.btnNextDraft).setOnClickListener {
             if (drafts.isEmpty()) return@setOnClickListener
             slot = (slot + 1) % drafts.size
             updateSlot()
-            txtInfo.text = "Draft #${slot + 1} dipilih (${drafts[slot].bitmap.width}x${drafts[slot].bitmap.height})"
+            txtInfo.text = "Draft #${slot + 1} (${drafts[slot].bitmap.width}x${drafts[slot].bitmap.height})"
         }
         bubble.findViewById<Button>(R.id.btnSnapImg).setOnClickListener {
             if (running) stopLoop()
             replaceMode = false
             openBox()
-            txtInfo.text = "Geser kotak & tarik ◢ sesuai target lalu AMBIL"
+            txtInfo.text = "Geser kotak & tarik ◢ lalu AMBIL"
         }
         bubble.findViewById<Button>(R.id.btnReplaceDraft).setOnClickListener {
             if (running) stopLoop()
@@ -114,12 +114,15 @@ class FloatingMacroService : Service() {
         btnRun.setOnClickListener {
             if (running) { stopLoop(); return@setOnClickListener }
             if (drafts.isEmpty()) { txtInfo.text = "Tekan + SNAP -> AMBIL dulu"; return@setOnClickListener }
-            if (MacroAccessibilityService.instance == null) { txtInfo.text = "Accessibility OFF! Aktifkan NextyMacro"; return@setOnClickListener }
+            if (MacroAccessibilityService.instance == null) {
+                txtInfo.text = "Acc=NULL! Aktifkan NextyMacro di Accessibility"
+                return@setOnClickListener
+            }
             closeBox()
             running = true
             clicks = 0
             btnRun.text = "■ STOP"
-            txtInfo.text = "Memindai layar (${drafts.size} draft)..."
+            txtInfo.text = "RUN mulai (${drafts.size} draft)..."
             handler.post(loop)
         }
         bubble.findViewById<Button>(R.id.btnCloseAll).setOnClickListener { stopSelf() }
@@ -145,7 +148,7 @@ class FloatingMacroService : Service() {
                         "NextyCap", sw, sh, sdpi,
                         DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, ir.surface, null, null
                     )
-                    txtInfo.text = "Siap! +SNAP tambah draft, ▶RUN mulai"
+                    txtInfo.text = "Siap! +SNAP atau ▶RUN"
                 }
             } catch (_: Exception) {}
         }
@@ -182,11 +185,7 @@ class FloatingMacroService : Service() {
         handle.setOnTouchListener { _, e ->
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    startW = boxW
-                    startH = boxH
-                    touchX = e.rawX
-                    touchY = e.rawY
-                    true
+                    startW = boxW; startH = boxH; touchX = e.rawX; touchY = e.rawY; true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     boxW = (startW + (e.rawX - touchX).toInt()).coerceIn(36, sw)
@@ -202,7 +201,7 @@ class FloatingMacroService : Service() {
 
         v.findViewById<Button>(R.id.btnDoSnap).setOnClickListener {
             val frame = snapFrame() ?: run {
-                txtInfo.text = "Frame belum siap! Buka app -> tekan tombol 3"
+                txtInfo.text = "Frame=NULL! Kembali ke app -> tekan 3"
                 return@setOnClickListener
             }
 
@@ -224,39 +223,29 @@ class FloatingMacroService : Service() {
 
             if (replaceMode && slot in drafts.indices) {
                 val t = drafts[slot]
-                saveBmp(crop, t.file)
-                t.bitmap.recycle()
-                t.bitmap = crop
-                closeBox()
-                updateSlot()
+                saveBmp(crop, t.file); t.bitmap.recycle(); t.bitmap = crop
+                closeBox(); updateSlot()
                 txtInfo.text = "Draft #${slot + 1} diganti (${fw}x${fh})"
             } else {
                 val f = File(dir, "draft_${System.currentTimeMillis()}.png")
                 saveBmp(crop, f)
-                drafts.add(DraftItem(f, crop))
-                slot = drafts.size - 1
-                closeBox()
-                updateSlot()
+                drafts.add(DraftItem(f, crop)); slot = drafts.size - 1
+                closeBox(); updateSlot()
                 txtInfo.text = "Draft #${slot + 1} tersimpan (${fw}x${fh})"
             }
             replaceMode = false
         }
 
         v.findViewById<Button>(R.id.btnCancelSnap).setOnClickListener {
-            replaceMode = false
-            closeBox()
-            txtInfo.text = "Batal"
+            replaceMode = false; closeBox(); txtInfo.text = "Batal"
         }
 
-        marker = v
-        markerParams = p
-        wm.addView(v, p)
+        marker = v; markerParams = p; wm.addView(v, p)
     }
 
     private fun closeBox() {
         marker?.let { try { wm.removeView(it) } catch (_: Exception) {} }
-        marker = null
-        markerParams = null
+        marker = null; markerParams = null
     }
 
     private val loop = object : Runnable {
@@ -264,7 +253,7 @@ class FloatingMacroService : Service() {
             if (!running) return
             val acc = MacroAccessibilityService.instance
             if (drafts.isEmpty() || acc == null) {
-                txtInfo.text = if (acc == null) "Accessibility OFF!" else "Draft kosong"
+                txtInfo.text = if (acc == null) "Acc=NULL! Aktifkan Accessibility" else "Draft kosong"
                 handler.postDelayed(this, 600L)
                 return
             }
@@ -272,59 +261,62 @@ class FloatingMacroService : Service() {
             if (frame != null) {
                 var hitSlot: Int? = null
                 var bestTap: Triple<Float, Float, Double>? = null
+                var maxSeen = 0.0
 
                 for (i in drafts.indices) {
-                    val res = findBestMatch(frame, drafts[i].bitmap)
-                    if (res != null) {
-                        if (bestTap == null || res.third > bestTap.third) {
+                    val eval = evaluateBest(frame, drafts[i].bitmap)
+                    if (eval.third > maxSeen) maxSeen = eval.third
+                    if (eval.third >= 0.68) {
+                        if (bestTap == null || eval.third > bestTap.third) {
                             hitSlot = i + 1
-                            bestTap = res
+                            bestTap = eval
                         }
                     }
                 }
                 frame.recycle()
 
+                val pctSeen = (maxSeen * 100).toInt()
                 if (hitSlot != null && bestTap != null) {
                     clicks++
                     val tx = bestTap.first
                     val ty = bestTap.second
                     val scorePct = (bestTap.third * 100).toInt()
-                    acc.performTap(tx, ty, 75L)
-                    txtInfo.text = "Draft #$hitSlot ($scorePct%) Klik #$clicks"
-                    handler.postDelayed(this, 950L)
+                    acc.performTap(tx, ty, 80L)
+                    txtInfo.text = "Klik #$clicks D#${hitSlot} ($scorePct%) @${tx.toInt()},${ty.toInt()}"
+                    handler.postDelayed(this, 900L)
                     return
                 } else {
-                    txtInfo.text = "Menunggu target muncul (Klik: $clicks)"
+                    txtInfo.text = "Scan max:${pctSeen}% | Klik:$clicks"
                 }
             } else {
-                txtInfo.text = if (mp == null) "Izin layar mati! Buka app -> tombol 3" else "Menunggu frame..."
+                txtInfo.text = "Frame=NULL (mp=${mp != null}) Klik:$clicks"
             }
             handler.postDelayed(this, 450L)
         }
     }
 
-    private fun findBestMatch(scr: Bitmap, tpl: Bitmap): Triple<Float, Float, Double>? {
+    private fun evaluateBest(scr: Bitmap, tpl: Bitmap): Triple<Float, Float, Double> {
         val tw = tpl.width
         val th = tpl.height
         val sWidth = scr.width
         val sHeight = scr.height
-        if (tw <= 0 || th <= 0 || sWidth < tw || sHeight < th) return null
+        if (tw <= 0 || th <= 0 || sWidth < tw || sHeight < th) return Triple(sw / 2f, sh / 2f, 0.0)
 
         val pts = mutableListOf<Pair<Int, Int>>()
-        for (gy in 1..4) {
-            for (gx in 1..4) {
-                val px = ((tw * gx) / 5).coerceIn(0, tw - 1)
-                val py = ((th * gy) / 5).coerceIn(0, th - 1)
+        for (gy in 1..3) {
+            for (gx in 1..3) {
+                val px = ((tw * gx) / 4).coerceIn(0, tw - 1)
+                val py = ((th * gy) / 4).coerceIn(0, th - 1)
                 pts.add(Pair(px, py))
             }
         }
         val cols = pts.map { tpl.getPixel(it.first, it.second) }
 
-        var best = -1.0
+        var best = 0.0
         var bestX = 0
         var bestY = 0
 
-        val step = 6
+        val step = 8
         var y = 0
         while (y <= sHeight - th) {
             var x = 0
@@ -336,7 +328,7 @@ class FloatingMacroService : Service() {
                     val diff = abs(Color.red(px) - Color.red(c)) +
                         abs(Color.green(px) - Color.green(c)) +
                         abs(Color.blue(px) - Color.blue(c))
-                    if (diff <= 85) ok++
+                    if (diff <= 125) ok++
                 }
                 val sim = ok.toDouble() / pts.size
                 if (sim > best) {
@@ -348,8 +340,6 @@ class FloatingMacroService : Service() {
             }
             y += step
         }
-
-        if (best < 0.85) return null
 
         val screenCenterX = ((bestX + tw / 2f) / sWidth.toFloat()) * sw.toFloat()
         val screenCenterY = ((bestY + th / 2f) / sHeight.toFloat()) * sh.toFloat()

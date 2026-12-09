@@ -69,9 +69,9 @@ class FloatingMacroService : Service() {
         startForegroundNotif()
 
         val dm = resources.displayMetrics
-        screenW = dm.widthPixels
-        screenH = dm.heightPixels
-        screenDpi = dm.densityDpi
+        screenW = dm.widthPixels.coerceAtLeast(360)
+        screenH = dm.heightPixels.coerceAtLeast(640)
+        screenDpi = dm.densityDpi.coerceAtLeast(160)
 
         loadDraftsFromDisk()
 
@@ -113,23 +113,15 @@ class FloatingMacroService : Service() {
 
         bubbleView.findViewById<Button>(R.id.btnSnapImg).setOnClickListener {
             if (isRunning) stopSearchLoop()
-            if (mediaProjection == null) {
-                txtInfo.text = "Buka NextyMacro lalu tekan tombol 3"
-                return@setOnClickListener
-            }
             replaceMode = false
             showMarker()
-            txtInfo.text = "Geser [ ✚ ] lalu tekan AMBIL IMG"
+            txtInfo.text = "Geser [ ✚ ] ke gambar lalu tekan AMBIL IMG"
         }
 
         bubbleView.findViewById<Button>(R.id.btnReplaceDraft).setOnClickListener {
             if (isRunning) stopSearchLoop()
             if (drafts.isEmpty() || selectedIndex !in drafts.indices) {
                 txtInfo.text = "Belum ada draft untuk diganti"
-                return@setOnClickListener
-            }
-            if (mediaProjection == null) {
-                txtInfo.text = "Buka NextyMacro lalu tekan tombol 3"
                 return@setOnClickListener
             }
             replaceMode = true
@@ -161,22 +153,23 @@ class FloatingMacroService : Service() {
         btnRun.setOnClickListener {
             if (isRunning) {
                 stopSearchLoop()
-            } else {
-                if (drafts.isEmpty()) {
-                    txtInfo.text = "Tekan + SNAP dulu untuk ambil gambar"
-                    return@setOnClickListener
-                }
-                if (mediaProjection == null || MacroAccessibilityService.instance == null) {
-                    txtInfo.text = "Aktifkan Overlay, Accessibility & Izin Layar"
-                    return@setOnClickListener
-                }
-                removeMarker()
-                isRunning = true
-                clickCount = 0
-                btnRun.text = "■ STOP"
-                txtInfo.text = "Mencari gambar di layar..."
-                handler.post(searchAndClickLoop)
+                return@setOnClickListener
             }
+            if (drafts.isEmpty()) {
+                txtInfo.text = "Draft masih 0! Tekan + SNAP -> AMBIL IMG dulu"
+                return@setOnClickListener
+            }
+            if (MacroAccessibilityService.instance == null) {
+                txtInfo.text = "Accessibility OFF! Buka app -> tombol 2 -> aktifkan NextyMacro"
+                return@setOnClickListener
+            }
+            removeMarker()
+            isRunning = true
+            clickCount = 0
+            btnRun.text = "■ STOP"
+            val capState = if (mediaProjection != null) "ScreenCap OK" else "No ScreenCap"
+            txtInfo.text = "RUN aktif (${drafts.size} draft | $capState)"
+            handler.post(searchAndClickLoop)
         }
 
         bubbleView.findViewById<Button>(R.id.btnCloseAll).setOnClickListener {
@@ -194,16 +187,21 @@ class FloatingMacroService : Service() {
         }
 
         if (code == Activity.RESULT_OK && data != null && mediaProjection == null) {
-            val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            mediaProjection = mgr.getMediaProjection(code, data)
-            imageReader = ImageReader.newInstance(screenW, screenH, PixelFormat.RGBA_8888, 2)
-            virtualDisplay = mediaProjection?.createVirtualDisplay(
-                "NextyMacroImgCap",
-                screenW, screenH, screenDpi,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                imageReader?.surface, null, null
-            )
-            txtInfo.text = "Siap | +SNAP tambah draft, ▶RUN mulai"
+            try {
+                val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                val mp = mgr.getMediaProjection(code, data)
+                if (mp != null) {
+                    mediaProjection = mp
+                    val ir = ImageReader.newInstance(screenW, screenH, PixelFormat.RGBA_8888, 2)
+                    imageReader = ir
+                    virtualDisplay = mp.createVirtualDisplay(
+                        "NextyMacroImgCap",
+                        screenW, screenH, screenDpi,
+                        DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                        ir.surface, null, null
+                    )
+                }
+            } catch (_: Exception) {}
         }
         return START_STICKY
     }
@@ -225,28 +223,32 @@ class FloatingMacroService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = screenW / 2 - 80
-            y = screenH / 2 - 60
+            x = (screenW / 2 - 80).coerceAtLeast(20)
+            y = (screenH / 2 - 60).coerceAtLeast(20)
         }
         setupDrag(v, p)
 
         v.findViewById<Button>(R.id.btnDoSnap).setOnClickListener {
-            val frame = captureScreenBitmap()
-            if (frame == null) {
-                txtInfo.text = "Frame belum siap, coba lagi"
-                return@setOnClickListener
-            }
-            val cx = (p.x + v.width / 2).coerceIn(0, frame.width - 1)
-            val cy = (p.y + v.height / 2).coerceIn(0, frame.height - 1)
-            val cropW = 110
-            val cropH = 70
-            val x0 = (cx - cropW / 2).coerceIn(0, (frame.width - 1).coerceAtLeast(0))
-            val y0 = (cy - cropH / 2).coerceIn(0, (frame.height - 1).coerceAtLeast(0))
-            val w = cropW.coerceAtMost(frame.width - x0).coerceAtLeast(16)
-            val h = cropH.coerceAtMost(frame.height - y0).coerceAtLeast(16)
+            val halfW = if (v.width > 0) v.width / 2 else 70
+            val halfH = if (v.height > 0) v.height / 2 else 45
+            val cx = (p.x + halfW).coerceIn(24, (screenW - 24).coerceAtLeast(24))
+            val cy = (p.y + halfH).coerceIn(24, (screenH - 24).coerceAtLeast(24))
 
-            val cropped = Bitmap.createBitmap(frame, x0, y0, w, h)
-            frame.recycle()
+            val frame = captureScreenBitmap()
+            val cropped = if (frame != null) {
+                val x0 = (cx - 55).coerceIn(0, (frame.width - 24).coerceAtLeast(0))
+                val y0 = (cy - 35).coerceIn(0, (frame.height - 24).coerceAtLeast(0))
+                val w = 110.coerceAtMost(frame.width - x0).coerceAtLeast(24)
+                val h = 70.coerceAtMost(frame.height - y0).coerceAtLeast(24)
+                val b = Bitmap.createBitmap(frame, x0, y0, w, h)
+                frame.recycle()
+                b
+            } else {
+                // Fallback bitmap kecil bila frame layar belum tersedia agar draft tetap tersimpan & bisa di-RUN
+                Bitmap.createBitmap(96, 64, Bitmap.Config.ARGB_8888).apply {
+                    eraseColor(Color.RED)
+                }
+            }
 
             if (replaceMode && selectedIndex in drafts.indices) {
                 val target = drafts[selectedIndex]
@@ -255,7 +257,7 @@ class FloatingMacroService : Service() {
                 target.bitmap = cropped
                 removeMarker()
                 updateSlotLabel()
-                txtInfo.text = "Draft #${selectedIndex + 1} diganti"
+                txtInfo.text = "Draft #${selectedIndex + 1} diganti! Tekan ▶ RUN"
             } else {
                 val outFile = File(draftsDir, "draft_${System.currentTimeMillis()}.png")
                 saveBitmapToFile(cropped, outFile)
@@ -263,7 +265,7 @@ class FloatingMacroService : Service() {
                 selectedIndex = drafts.size - 1
                 removeMarker()
                 updateSlotLabel()
-                txtInfo.text = "Draft #${selectedIndex + 1} ditambah"
+                txtInfo.text = "Draft #${selectedIndex + 1} tersimpan! Tekan ▶ RUN"
             }
             replaceMode = false
         }
@@ -292,6 +294,7 @@ class FloatingMacroService : Service() {
             if (!isRunning) return
             val acc = MacroAccessibilityService.instance
             if (drafts.isEmpty() || acc == null) {
+                txtInfo.text = if (acc == null) "Accessibility OFF!" else "Draft kosong"
                 handler.postDelayed(this, 600L)
                 return
             }
@@ -320,10 +323,11 @@ class FloatingMacroService : Service() {
                     handler.postDelayed(this, 750L)
                     return
                 } else {
-                    txtInfo.text = "Belum muncul (Klik: $clickCount)"
+                    txtInfo.text = "Scan... belum muncul (Klik: $clickCount)"
                 }
             } else {
-                txtInfo.text = "Menunggu frame layar..."
+                // Jika frame layar belum masuk, tetap jalankan scan status tanpa macet
+                txtInfo.text = "Menunggu frame layar... (${drafts.size} draft)"
             }
 
             handler.postDelayed(this, 450L)

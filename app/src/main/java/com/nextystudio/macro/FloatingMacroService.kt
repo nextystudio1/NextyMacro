@@ -2,6 +2,7 @@ package com.nextystudio.macro
 
 import android.app.*
 import android.content.*
+import android.content.res.Configuration
 import android.graphics.*
 import android.hardware.display.*
 import android.media.ImageReader
@@ -23,12 +24,10 @@ class FloatingMacroService : Service() {
     private lateinit var btnRun: Button
 
     private var boxView: View? = null
-    private var boxParams: WindowManager.LayoutParams? = null
     private var panelView: View? = null
-    private var panelParams: WindowManager.LayoutParams? = null
+    private var boxW = 200
+    private var boxH = 140
 
-    private var boxW = 220
-    private var boxH = 150
     private var mp: MediaProjection? = null
     private var vd: VirtualDisplay? = null
     private var reader: ImageReader? = null
@@ -49,19 +48,25 @@ class FloatingMacroService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+    override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        syncMetrics(recreate = true)
+    }
+
+    private fun syncMetrics(recreate: Boolean) {
         val dm = resources.displayMetrics
-        sw = dm.widthPixels.coerceAtLeast(360)
-        sh = dm.heightPixels.coerceAtLeast(360)
-        sdpi = dm.densityDpi.coerceAtLeast(160)
-        mp?.let { proj ->
+        val nw = dm.widthPixels.coerceAtLeast(360)
+        val nh = dm.heightPixels.coerceAtLeast(360)
+        val ndpi = dm.densityDpi.coerceAtLeast(160)
+        val changed = (nw != sw || nh != sh)
+        sw = nw; sh = nh; sdpi = ndpi
+        if (recreate && changed && mp != null) {
             try {
                 vd?.release(); reader?.close()
-                val ir = android.media.ImageReader.newInstance(sw, sh, android.graphics.PixelFormat.RGBA_8888, 3)
+                val ir = ImageReader.newInstance(sw, sh, PixelFormat.RGBA_8888, 4)
                 reader = ir
-                vd = proj.createVirtualDisplay("NextyCap", sw, sh, sdpi,
-                    android.hardware.display.DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, ir.surface, null, null)
+                vd = mp?.createVirtualDisplay("NextyCap", sw, sh, sdpi,
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, ir.surface, null, null)
             } catch (_: Exception) {}
         }
     }
@@ -69,10 +74,7 @@ class FloatingMacroService : Service() {
     override fun onCreate() {
         super.onCreate()
         startFg()
-        val dm = resources.displayMetrics
-        sw = dm.widthPixels.coerceAtLeast(360)
-        sh = dm.heightPixels.coerceAtLeast(640)
-        sdpi = dm.densityDpi.coerceAtLeast(160)
+        syncMetrics(recreate = false)
         loadDrafts()
 
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
@@ -84,7 +86,7 @@ class FloatingMacroService : Service() {
         val p = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
             ovType(), WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.START; x = 12; y = 140 }
+        ).apply { gravity = Gravity.TOP or Gravity.START; x = 12; y = 120 }
 
         drag(bubble, p, allowCorner = true)
         wm.addView(bubble, p)
@@ -121,6 +123,140 @@ class FloatingMacroService : Service() {
             if (running) { stopLoop(); return@setOnClickListener }
             if (drafts.isEmpty()) { txtInfo.text = "Ambil draft dulu"; return@setOnClickListener }
             if (MacroAccessibilityService.instance == null) { txtInfo.text = "Acc=NULL!"; return@setOnClickListener }
+            syncMetrics(recreate = false)
+            closeSeparateSelector(); running = true; clicks = 0; btnRun.text = "■ STOP"
+            handler.removeCallbacksAndMessages(null); handler.post(loop)
+        }
+        bubble.findViewById<Button>(R.id.btnCloseAll).setOnClickListener { stopSelf() }
+    }
+EO
+cd ~/NextyMacroAPK && cat << 'EOF' > app/src/main/java/com/nextystudio/macro/FloatingMacroService.kt
+package com.nextystudio.macro
+
+import android.app.*
+import android.content.*
+import android.content.res.Configuration
+import android.graphics.*
+import android.hardware.display.*
+import android.media.ImageReader
+import android.media.projection.*
+import android.os.*
+import android.view.*
+import android.widget.*
+import java.io.*
+import kotlin.math.abs
+
+class FloatingMacroService : Service() {
+
+    private data class DraftItem(val file: File, var bitmap: Bitmap)
+
+    private lateinit var wm: WindowManager
+    private lateinit var bubble: View
+    private lateinit var txtInfo: TextView
+    private lateinit var txtSlot: TextView
+    private lateinit var btnRun: Button
+
+    private var boxView: View? = null
+    private var panelView: View? = null
+    private var boxW = 200
+    private var boxH = 140
+
+    private var mp: MediaProjection? = null
+    private var vd: VirtualDisplay? = null
+    private var reader: ImageReader? = null
+
+    private var running = false
+    private var replaceMode = false
+    private var clicks = 0
+    private var slot = 0
+    private val drafts = mutableListOf<DraftItem>()
+    private val handler = Handler(Looper.getMainLooper())
+
+    private var sw = 1080
+    private var sh = 1920
+    private var sdpi = 320
+
+    private val dir: File
+        get() = File(filesDir, "drafts").apply { if (!exists()) mkdirs() }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        syncMetrics(recreate = true)
+    }
+
+    private fun syncMetrics(recreate: Boolean) {
+        val dm = resources.displayMetrics
+        val nw = dm.widthPixels.coerceAtLeast(360)
+        val nh = dm.heightPixels.coerceAtLeast(360)
+        val ndpi = dm.densityDpi.coerceAtLeast(160)
+        val changed = (nw != sw || nh != sh)
+        sw = nw; sh = nh; sdpi = ndpi
+        if (recreate && changed && mp != null) {
+            try {
+                vd?.release(); reader?.close()
+                val ir = ImageReader.newInstance(sw, sh, PixelFormat.RGBA_8888, 4)
+                reader = ir
+                vd = mp?.createVirtualDisplay("NextyCap", sw, sh, sdpi,
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, ir.surface, null, null)
+            } catch (_: Exception) {}
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        startFg()
+        syncMetrics(recreate = false)
+        loadDrafts()
+
+        wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        bubble = LayoutInflater.from(this).inflate(R.layout.overlay_bubble, null)
+        txtInfo = bubble.findViewById(R.id.txtInfo)
+        txtSlot = bubble.findViewById(R.id.txtDraftSlot)
+        btnRun = bubble.findViewById(R.id.btnRunImg)
+
+        val p = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+            ovType(), WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP or Gravity.START; x = 12; y = 120 }
+
+        drag(bubble, p, allowCorner = true)
+        wm.addView(bubble, p)
+        updateSlot()
+
+        bubble.findViewById<Button>(R.id.btnPrevDraft).setOnClickListener {
+            if (drafts.isEmpty()) return@setOnClickListener
+            slot = if (slot - 1 < 0) drafts.size - 1 else slot - 1; updateSlot()
+            txtInfo.text = "Draft #${slot + 1}"
+        }
+        bubble.findViewById<Button>(R.id.btnNextDraft).setOnClickListener {
+            if (drafts.isEmpty()) return@setOnClickListener
+            slot = (slot + 1) % drafts.size; updateSlot()
+            txtInfo.text = "Draft #${slot + 1}"
+        }
+        bubble.findViewById<Button>(R.id.btnSnapImg).setOnClickListener {
+            if (running) stopLoop(); replaceMode = false; openSeparateSelector()
+            txtInfo.text = "Atur kotak & tekan ✓"
+        }
+        bubble.findViewById<Button>(R.id.btnReplaceDraft).setOnClickListener {
+            if (running) stopLoop()
+            if (drafts.isEmpty()) { txtInfo.text = "Draft kosong"; return@setOnClickListener }
+            replaceMode = true; openSeparateSelector()
+            txtInfo.text = "Ganti Draft #${slot + 1} -> ✓"
+        }
+        bubble.findViewById<Button>(R.id.btnDelDraft).setOnClickListener {
+            if (running) stopLoop(); closeSeparateSelector()
+            if (drafts.isEmpty() || slot !in drafts.indices) return@setOnClickListener
+            val item = drafts.removeAt(slot); item.bitmap.recycle(); item.file.delete()
+            slot = if (drafts.isEmpty()) 0 else slot.coerceAtMost(drafts.size - 1); updateSlot()
+            txtInfo.text = "Draft dihapus"
+        }
+        btnRun.setOnClickListener {
+            if (running) { stopLoop(); return@setOnClickListener }
+            if (drafts.isEmpty()) { txtInfo.text = "Ambil draft dulu"; return@setOnClickListener }
+            if (MacroAccessibilityService.instance == null) { txtInfo.text = "Acc=NULL!"; return@setOnClickListener }
+            syncMetrics(recreate = false)
             closeSeparateSelector(); running = true; clicks = 0; btnRun.text = "■ STOP"
             handler.removeCallbacksAndMessages(null); handler.post(loop)
         }
@@ -128,6 +264,7 @@ class FloatingMacroService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        syncMetrics(recreate = false)
         val code = intent?.getIntExtra("resultCode", Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
         val data: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             intent?.getParcelableExtra("data", Intent::class.java)
@@ -141,7 +278,7 @@ class FloatingMacroService : Service() {
                 val proj = mgr.getMediaProjection(code, data)
                 if (proj != null) {
                     mp = proj
-                    val ir = ImageReader.newInstance(sw, sh, PixelFormat.RGBA_8888, 3)
+                    val ir = ImageReader.newInstance(sw, sh, PixelFormat.RGBA_8888, 4)
                     reader = ir
                     vd = proj.createVirtualDisplay("NextyCap", sw, sh, sdpi,
                         DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, ir.surface, null, null)
@@ -158,18 +295,19 @@ class FloatingMacroService : Service() {
 
     private fun openSeparateSelector() {
         closeSeparateSelector()
-        boxW = boxW.coerceIn(64, (sw * 3) / 4); boxH = boxH.coerceIn(64, (sh * 2) / 3)
+        syncMetrics(recreate = false)
+        boxW = boxW.coerceIn(56, (sw * 3) / 4); boxH = boxH.coerceIn(56, (sh * 2) / 3)
         val bv = LayoutInflater.from(this).inflate(R.layout.overlay_box_only, null)
         val boxContainer = bv.findViewById<FrameLayout>(R.id.boxContainer)
         val handle = bv.findViewById<TextView>(R.id.boxResizeHandle)
         val bp = WindowManager.LayoutParams(boxW, boxH, ovType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.START; x = ((sw - boxW) / 2).coerceAtLeast(16); y = ((sh - boxH) / 3).coerceAtLeast(40) }
+        ).apply { gravity = Gravity.TOP or Gravity.START; x = ((sw - boxW) / 2).coerceAtLeast(16); y = ((sh - boxH) / 4).coerceAtLeast(24) }
         val pv = LayoutInflater.from(this).inflate(R.layout.overlay_control_panel, null)
         val txtXY = pv.findViewById<TextView>(R.id.txtCoordXY); val txtWH = pv.findViewById<TextView>(R.id.txtSizeWH)
         val pp = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, ovType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.START; x = 24; y = (sh / 2).coerceIn(16, (sh - 220).coerceAtLeast(16)) }
+        ).apply { gravity = Gravity.TOP or Gravity.START; x = 16; y = ((sh * 3) / 5).coerceIn(16, (sh - 210).coerceAtLeast(16)) }
 
         fun syncBox() {
             boxContainer.layoutParams = FrameLayout.LayoutParams(boxW, boxH)
@@ -209,11 +347,12 @@ class FloatingMacroService : Service() {
 
         fun captureBox(asNewDraft: Boolean) {
             val frame = snapFrame() ?: run { txtInfo.text = "Frame=NULL!"; return }
-            val sx = frame.width.toFloat() / sw.toFloat(); val sy = frame.height.toFloat() / sh.toFloat()
-            val fx0 = (bp.x * sx).toInt().coerceIn(0, (frame.width - 16).coerceAtLeast(0))
-            val fy0 = (bp.y * sy).toInt().coerceIn(0, (frame.height - 16).coerceAtLeast(0))
-            val fw = (boxW * sx).toInt().coerceAtMost(frame.width - fx0).coerceAtLeast(16)
-            val fh = (boxH * sy).toInt().coerceAtMost(frame.height - fy0).coerceAtLeast(16)
+            val fwFrame = frame.width; val fhFrame = frame.height
+            val sx = fwFrame.toFloat() / sw.toFloat(); val sy = fhFrame.toFloat() / sh.toFloat()
+            val fx0 = (bp.x * sx).toInt().coerceIn(0, (fwFrame - 16).coerceAtLeast(0))
+            val fy0 = (bp.y * sy).toInt().coerceIn(0, (fhFrame - 16).coerceAtLeast(0))
+            val fw = (boxW * sx).toInt().coerceAtMost(fwFrame - fx0).coerceAtLeast(16)
+            val fh = (boxH * sy).toInt().coerceAtMost(fhFrame - fy0).coerceAtLeast(16)
             val crop = Bitmap.createBitmap(frame, fx0, fy0, fw, fh); frame.recycle()
             if (!asNewDraft && replaceMode && slot in drafts.indices) {
                 val t = drafts[slot]; saveBmp(crop, t.file); t.bitmap.recycle(); t.bitmap = crop
@@ -229,14 +368,14 @@ class FloatingMacroService : Service() {
         pv.findViewById<Button>(R.id.btnActionDup).setOnClickListener { captureBox(asNewDraft = true) }
         pv.findViewById<Button>(R.id.btnActionCancel).setOnClickListener { replaceMode = false; closeSeparateSelector(); txtInfo.text = "Batal" }
         pv.findViewById<Button>(R.id.btnActionConfirm).setOnClickListener { captureBox(asNewDraft = false) }
-        boxView = bv; boxParams = bp; panelView = pv; panelParams = pp
+        boxView = bv; panelView = pv
         wm.addView(bv, bp); wm.addView(pv, pp)
     }
 
     private fun closeSeparateSelector() {
         boxView?.let { try { wm.removeView(it) } catch (_: Exception) {} }
         panelView?.let { try { wm.removeView(it) } catch (_: Exception) {} }
-        boxView = null; boxParams = null; panelView = null; panelParams = null
+        boxView = null; panelView = null
     }
 
     private val loop = object : Runnable {
@@ -254,7 +393,7 @@ class FloatingMacroService : Service() {
                     if (!running) break
                     val eval = evaluateBest(frame, drafts[i].bitmap)
                     if (eval.third > maxSeen) maxSeen = eval.third
-                    if (eval.third >= 0.75 && (bestTap == null || eval.third > bestTap.third)) {
+                    if (eval.third >= 0.78 && (bestTap == null || eval.third > bestTap.third)) {
                         hitSlot = i + 1; bestTap = eval
                     }
                 }
@@ -264,9 +403,9 @@ class FloatingMacroService : Service() {
                     clicks++
                     val okTap = acc.performTap(bestTap.first, bestTap.second, 45L)
                     txtInfo.text = if (okTap) "Klik #$clicks D#$hitSlot (${(bestTap.third * 100).toInt()}%)" else "Tap gagal!"
-                    if (running) handler.postDelayed(this, 320L); return
+                    if (running) handler.postDelayed(this, 280L); return
                 } else {
-                    txtInfo.text = "Scan ${(maxSeen * 100).toInt()}% | Klik:$clicks"
+                    txtInfo.text = "Tidak ada (${(maxSeen * 100).toInt()}%) | Klik:$clicks"
                 }
             } else {
                 txtInfo.text = "Frame=NULL | Klik:$clicks"
@@ -277,12 +416,12 @@ class FloatingMacroService : Service() {
 
     private fun evaluateBest(scr: Bitmap, tpl: Bitmap): Triple<Float, Float, Double> {
         val tw = tpl.width; val th = tpl.height; val sWidth = scr.width; val sHeight = scr.height
-        if (tw <= 0 || th <= 0 || sWidth < tw || sHeight < th) return Triple(sw / 2f, sh / 2f, 0.0)
+        if (tw < 6 || th < 6 || sWidth < tw || sHeight < th) return Triple(sw / 2f, sh / 2f, 0.0)
         val pts = ArrayList<Pair<Int, Int>>(16)
         for (gy in 1..4) for (gx in 1..4) {
             pts.add(Pair(((tw * gx) / 5).coerceIn(0, tw - 1), ((th * gy) / 5).coerceIn(0, th - 1)))
         }
-        val cols = pts.map { tpl.getPixel(it.first, it.second) }
+        val cols = IntArray(pts.size) { idx -> tpl.getPixel(pts[idx].first, pts[idx].second) }
         fun scoreAt(cx: Int, cy: Int, tol: Int): Double {
             var ok = 0
             for (i in pts.indices) {
@@ -296,25 +435,25 @@ class FloatingMacroService : Service() {
         while (y <= sHeight - th) {
             var x = 0
             while (x <= sWidth - tw) {
-                val sim = scoreAt(x, y, 85)
+                val sim = scoreAt(x, y, 75)
                 if (sim > best) { best = sim; bestX = x; bestY = y }
                 x += 5
             }
             y += 5
         }
-        var fineBest = best; var fineX = bestX; var fineY = bestY
-        for (ry in (bestY - 10).coerceAtLeast(0)..(bestY + 10).coerceAtMost(sHeight - th)) {
-            for (rx in (bestX - 10).coerceAtLeast(0)..(bestX + 10).coerceAtMost(sWidth - tw)) {
-                val fSim = scoreAt(rx, ry, 65)
+        var fineBest = -1.0; var fineX = bestX; var fineY = bestY
+        for (ry in (bestY - 8).coerceAtLeast(0)..(bestY + 8).coerceAtMost(sHeight - th)) {
+            for (rx in (bestX - 8).coerceAtLeast(0)..(bestX + 8).coerceAtMost(sWidth - tw)) {
+                val fSim = scoreAt(rx, ry, 60)
                 if (fSim > fineBest) { fineBest = fSim; fineX = rx; fineY = ry }
             }
         }
-        val fx = if (fineBest >= best - 0.05) fineX else bestX
-        val fy = if (fineBest >= best - 0.05) fineY else bestY
+        val finalScore = if (fineBest > best) fineBest else best
+        if (finalScore < 0.78) return Triple(sw / 2f, sh / 2f, finalScore)
         return Triple(
-            (((fx + tw * 0.5f) / sWidth.toFloat()) * sw.toFloat()).coerceIn(1f, (sw - 1).toFloat()),
-            (((fy + th * 0.5f) / sHeight.toFloat()) * sh.toFloat()).coerceIn(1f, (sh - 1).toFloat()),
-            if (fineBest > best) fineBest else best
+            (((fineX + tw * 0.5f) / sWidth.toFloat()) * sw.toFloat()).coerceIn(1f, (sw - 1).toFloat()),
+            (((fineY + th * 0.5f) / sHeight.toFloat()) * sh.toFloat()).coerceIn(1f, (sh - 1).toFloat()),
+            finalScore
         )
     }
 

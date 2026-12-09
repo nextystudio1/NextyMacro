@@ -382,7 +382,7 @@ class FloatingMacroService : Service() {
         var bestX = 0
         var bestY = 0
 
-        val step = 4
+        val step = 2
         var y = 0
         while (y <= sHeight - th) {
             var x = 0
@@ -394,7 +394,7 @@ class FloatingMacroService : Service() {
                     val diff = abs(Color.red(px) - Color.red(c)) +
                         abs(Color.green(px) - Color.green(c)) +
                         abs(Color.blue(px) - Color.blue(c))
-                    if (diff <= 115) ok++
+                    if (diff <= 75) ok++
                 }
                 val sim = ok.toDouble() / pts.size
                 if (sim > best) {

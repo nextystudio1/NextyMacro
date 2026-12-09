@@ -49,6 +49,23 @@ class FloatingMacroService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val dm = resources.displayMetrics
+        sw = dm.widthPixels.coerceAtLeast(360)
+        sh = dm.heightPixels.coerceAtLeast(360)
+        sdpi = dm.densityDpi.coerceAtLeast(160)
+        mp?.let { proj ->
+            try {
+                vd?.release(); reader?.close()
+                val ir = android.media.ImageReader.newInstance(sw, sh, android.graphics.PixelFormat.RGBA_8888, 3)
+                reader = ir
+                vd = proj.createVirtualDisplay("NextyCap", sw, sh, sdpi,
+                    android.hardware.display.DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, ir.surface, null, null)
+            } catch (_: Exception) {}
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         startFg()
@@ -152,7 +169,7 @@ class FloatingMacroService : Service() {
         val txtXY = pv.findViewById<TextView>(R.id.txtCoordXY); val txtWH = pv.findViewById<TextView>(R.id.txtSizeWH)
         val pp = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, ovType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.START; x = 24; y = ((sh * 2) / 3).coerceAtLeast(80) }
+        ).apply { gravity = Gravity.TOP or Gravity.START; x = 24; y = (sh / 2).coerceIn(16, (sh - 220).coerceAtLeast(16)) }
 
         fun syncBox() {
             boxContainer.layoutParams = FrameLayout.LayoutParams(boxW, boxH)

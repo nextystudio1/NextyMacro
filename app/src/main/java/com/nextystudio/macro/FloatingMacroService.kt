@@ -24,8 +24,8 @@ class FloatingMacroService : Service() {
 
     private var marker: View? = null
     private var markerParams: WindowManager.LayoutParams? = null
-    private var boxW = 260
-    private var boxH = 170
+    private var boxW = 240
+    private var boxH = 140
 
     private var mp: MediaProjection? = null
     private var vd: VirtualDisplay? = null
@@ -68,7 +68,7 @@ class FloatingMacroService : Service() {
             ovType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.START; x = 16; y = 200 }
+        ).apply { gravity = Gravity.TOP or Gravity.START; x = 16; y = 180 }
 
         drag(bubble, p)
         wm.addView(bubble, p)
@@ -90,14 +90,14 @@ class FloatingMacroService : Service() {
             if (running) stopLoop()
             replaceMode = false
             openBox()
-            txtInfo.text = "Atur kotak (- / +) lalu tekan AMBIL"
+            txtInfo.text = "Geser kotak & tarik ◢ sesuai gambar lalu AMBIL"
         }
         bubble.findViewById<Button>(R.id.btnReplaceDraft).setOnClickListener {
             if (running) stopLoop()
             if (drafts.isEmpty()) { txtInfo.text = "Draft kosong"; return@setOnClickListener }
             replaceMode = true
             openBox()
-            txtInfo.text = "Ganti Draft #${slot + 1}: atur kotak lalu AMBIL"
+            txtInfo.text = "Ganti Draft #${slot + 1}: tarik ◢ lalu AMBIL"
         }
         bubble.findViewById<Button>(R.id.btnDelDraft).setOnClickListener {
             if (running) stopLoop()
@@ -119,7 +119,7 @@ class FloatingMacroService : Service() {
             running = true
             clicks = 0
             btnRun.text = "■ STOP"
-            txtInfo.text = "Mencari gambar (${drafts.size} draft)..."
+            txtInfo.text = "Scanning ${drafts.size} draft..."
             handler.post(loop)
         }
         bubble.findViewById<Button>(R.id.btnCloseAll).setOnClickListener { stopSelf() }
@@ -132,16 +132,20 @@ class FloatingMacroService : Service() {
         } else {
             @Suppress("DEPRECATION") intent?.getParcelableExtra("data")
         }
-        if (code == Activity.RESULT_OK && data != null && mp == null) {
+        if (code == Activity.RESULT_OK && data != null) {
             try {
+                vd?.release(); reader?.close(); mp?.stop()
                 val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                 val proj = mgr.getMediaProjection(code, data)
                 if (proj != null) {
                     mp = proj
                     val ir = ImageReader.newInstance(sw, sh, PixelFormat.RGBA_8888, 2)
                     reader = ir
-                    vd = proj.createVirtualDisplay("NextyCap", sw, sh, sdpi,
-                        DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, ir.surface, null, null)
+                    vd = proj.createVirtualDisplay(
+                        "NextyCap", sw, sh, sdpi,
+                        DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, ir.surface, null, null
+                    )
+                    txtInfo.text = "ScreenCap aktif! +SNAP atau ▶RUN"
                 }
             } catch (_: Exception) {}
         }
@@ -156,239 +160,224 @@ class FloatingMacroService : Service() {
         closeBox()
         val v = LayoutInflater.from(this).inflate(R.layout.overlay_crosshair, null)
         val box = v.findViewById<FrameLayout>(R.id.boxTargetArea)
+        val handle = v.findViewById<TextView>(R.id.handleResize)
         box.layoutParams = LinearLayout.LayoutParams(boxW, boxH)
+
         val p = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
             ovType(), WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.START; x = (sw / 2 - boxW / 2).coerceAtLeast(16); y = (sh / 2 - boxH / 2).coerceAtLeast(40) }
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = (sw / 2 - boxW / 2).coerceAtLeast(16)
+            y = (sh / 2 - boxH / 2).coerceAtLeast(40)
+        }
         drag(v, p)
 
-        fun resize(dw: Int, dh: Int) {
-            boxW = (boxW + dw).coerceIn(64, (sw - 40).coerceAtLeast(120))
-            boxH = (boxH + dh).coerceIn(48, (sh - 120).coerceAtLeast(120))
-            box.layoutParams = LinearLayout.LayoutParams(boxW, boxH)
-            try { wm.updateViewLayout(v, p) } catch (_: Exception) {}
-            txtInfo.text = "Kotak: ${boxW}x${boxH}px"
+        // Tarik sudut kanan bawah (◢) untuk memperbesar / memperkecil kotak garis secara langsung
+        var startW = boxW
+        var startH = boxH
+        var touchX = 0f
+        var touchY = 0f
+        handle.setOnTouchListener { _, e ->
+            when (e.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    startW = boxW
+                    startH = boxH
+                    touchX = e.rawX
+                    touchY = e.rawY
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    boxW = (startW + (e.rawX - touchX).toInt()).coerceIn(50, (sw - 24).coerceAtLeast(100))
+                    boxH = (startH + (e.rawY - touchY).toInt()).coerceIn(40, (sh - 100).coerceAtLeast(100))
+                    box.layoutParams = LinearLayout.LayoutParams(boxW, boxH)
+                    try { wm.updateViewLayout(v, p) } catch (_: Exception) {}
+                    txtInfo.text = "Ukuran kotak: ${boxW}x${boxH}px"
+                    true
+                }
+                else -> false
+            }
         }
 
-        v.findViewById<Button>(R.id.btnShrinkBox).setOnClickListener { resize(-36, -24) }
-        v.findViewById<Button>(R.id.btnGrowBox).setOnClickListener { resize(36, 24) }
         v.findViewById<Button>(R.id.btnDoSnap).setOnClickListener {
-            val frame = snapFrame() ?: run { txtInfo.text = "Frame belum siap, coba AMBIL lagi"; return@setOnClickListener }
-            val pos = IntArray(2); box.getLocationOnScreen(pos)
-            val w = (if (box.width > 0) box.width else boxW).coerceAtMost(frame.width - 24).coerceAtLeast(24)
-            val h = (if (box.height > 0) box.height else boxH).coerceAtMost(frame.height - 24).coerceAtLeast(24)
-            val x0 = (if (pos[0] != 0) pos[0] else p.x).coerceIn(0, (frame.width - w).coerceAtLeast(0))
-            val y0 = (if (pos[1] != 0) pos[1] else (p.y + 80)).coerceIn(0, (frame.height - h).coerceAtLeast(0))
-            val crop = Bitmap.createBitmap(frame, x0, y0, w, h); frame.recycle()
+            val frame = snapFrame() ?: run {
+                txtInfo.text = "Frame belum siap! Buka app -> tekan tombol 3 dulu"
+                return@setOnClickListener
+            }
+            val pos = IntArray(2)
+            box.getLocationOnScreen(pos)
+            val w = (if (box.width > 0) box.width else boxW).coerceAtMost(frame.width - 10).coerceAtLeast(20)
+            val h = (if (box.height > 0) box.height else boxH).coerceAtMost(frame.height - 10).coerceAtLeast(20)
+            val x0 = (if (pos[0] > 0) pos[0] else p.x).coerceIn(0, (frame.width - w).coerceAtLeast(0))
+            val y0 = (if (pos[1] > 0) pos[1] else (p.y + 80)).coerceIn(0, (frame.height - h).coerceAtLeast(0))
+
+            val crop = Bitmap.createBitmap(frame, x0, y0, w, h)
+            frame.recycle()
+
             if (replaceMode && slot in drafts.indices) {
-                val t = drafts[slot]; saveBmp(crop, t.file); t.bitmap.recycle(); t.bitmap = crop
-                closeBox(); updateSlot(); txtInfo.text = "Draft #${slot + 1} diganti (${w}x${h})"
+                val t = drafts[slot]
+                saveBmp(crop, t.file)
+                t.bitmap.recycle()
+                t.bitmap = crop
+                closeBox()
+                updateSlot()
+                txtInfo.text = "Draft #${slot + 1} diganti (${w}x${h})"
             } else {
-                val f = File(dir, "draft_${System.currentTimeMillis()}.png"); saveBmp(crop, f)
-                drafts.add(DraftItem(f, crop)); slot = drafts.size - 1
-                closeBox(); updateSlot(); txtInfo.text = "Draft #${slot + 1} tersimpan (${w}x${h})"
+                val f = File(dir, "draft_${System.currentTimeMillis()}.png")
+                saveBmp(crop, f)
+                drafts.add(DraftItem(f, crop))
+                slot = drafts.size - 1
+                closeBox()
+                updateSlot()
+                txtInfo.text = "Draft #${slot + 1} tersimpan (${w}x${h})"
             }
             replaceMode = false
         }
-        v.findViewById<Button>(R.id.btnCancelSnap).setOnClickListener { replaceMode = false; closeBox(); txtInfo.text = "Batal" }
-        marker = v; markerParams = p; wm.addView(v, p)
+
+        v.findViewById<Button>(R.id.btnCancelSnap).setOnClickListener {
+            replaceMode = false
+            closeBox()
+            txtInfo.text = "Batal"
+        }
+
+        marker = v
+        markerParams = p
+        wm.addView(v, p)
     }
 
     private fun closeBox() {
-        marker?.let { try { wm.removeView(it) } catch (_: Exception) {} }; marker = null; markerParams = null
+        marker?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        marker = null
+        markerParams = null
     }
 
     private val loop = object : Runnable {
         override fun run() {
             if (!running) return
             val acc = MacroAccessibilityService.instance
-            if (drafts.isEmpty() || acc == null) { txtInfo.text = if (acc == null) "Accessibility OFF!" else "Draft kosong"; handler.postDelayed(this, 600L); return }
+            if (drafts.isEmpty() || acc == null) {
+                txtInfo.text = if (acc == null) "Accessibility OFF!" else "Draft kosong"
+                handler.postDelayed(this, 600L)
+                return
+            }
             val frame = snapFrame()
             if (frame != null) {
-                var hit: Int? = null; var tx = 0f; var ty = 0f
+                var hit: Int? = null
+                var tx = 0f
+                var ty = 0f
                 for (i in drafts.indices) {
                     val found = findCenter(frame, drafts[i].bitmap)
-                    if (found != null) { hit = i + 1; tx = found.first; ty = found.second; break }
+                    if (found != null) {
+                        hit = i + 1
+                        tx = found.first
+                        ty = found.second
+                        break
+                    }
                 }
                 frame.recycle()
                 if (hit != null) {
-                    clicks++; acc.performTap(tx, ty, 70L)
-                    txtInfo.text = "Draft #$hit cocok! Klik #$clicks (${tx.toInt()},${ty.toInt()})"
-                    handler.postDelayed(this, 1000L); return
-                } else { txtInfo.text = "Belum muncul (Klik: $clicks)" }
-            } else { txtInfo.text = "Menunggu frame layar..." }
-            handler.postDelayed(this, 500L)
-        }
-    }
-
-    private fun findCenter(scr: Bitmap, tpl: Bitmap): Pair<Float, Float>? {
-        val tw = tpl.width; val th = tpl.height; val sWidth = scr.width; val sHeight = scr.height
-        if (tw <= 0 || th <= 0 || sWidth < tw || sHeight < th) return null
-        val pts = listOf(Pair(tw/6,th/6), Pair(tw/2,th/6), Pair(tw*5/6,th/6), Pair(tw/6,th/2), Pair(tw/2,th/2), Pair(tw*5/6,th/2), Pair(tw/6,th*5/6), Pair(tw/2,th*5/6), Pair(tw*5/6,th*5/6))
-            .map { (x,y) -> Pair(x.coerceIn(0,tw-1), y.coerceIn(0,th-1)) }
-        val cols = pts.map { tpl.getPixel(it.first, it.second) }
-        var best = -1.0; var center: Pair<Float, Float>? = null
-        var y = 0
-        while (y <= sHeight - th) {
-            var x = 0
-            while (x <= sWidth - tw) {
-                var ok = 0
-                for (i in pts.indices) {
-                    val px = scr.getPixel(x + pts[i].first, y + pts[i].second); val c = cols[i]
-                    if (abs(Color.red(px)-Color.red(c)) + abs(Color.green(px)-Color.green(c)) + abs(Color.blue(px)-Color.blue(c)) <= 40) ok++
+                    clicks++
+                    acc.performTap(tx, ty, 70L)
+                    txtInfo.text = "Draft #$hit MUNCUL! Klik #$clicks (${tx.toInt()},${ty.toInt()})"
+                    handler.postDelayed(this, 850L)
+                    return
+                } else {
+                    txtInfo.text = "Gambar belum muncul (Klik: $clicks)"
                 }
-                val sim = ok.toDouble() / pts.size
-                if (sim > best) { best = sim; center = Pair((x + tw / 2).toFloat(), (y + th / 2).toFloat()) }
-                x += 8
-            }
-            y += 8
-        }
-        return if
-
-cd ~/NextyMacroAPK && cat << 'EOF' >> app/src/main/java/com/nextystudio/macro/FloatingMacroService.kt
-
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val code = intent?.getIntExtra("resultCode", Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
-        val data: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent?.getParcelableExtra("data", Intent::class.java)
-        } else {
-            @Suppress("DEPRECATION") intent?.getParcelableExtra("data")
-        }
-        if (code == Activity.RESULT_OK && data != null && mp == null) {
-            try {
-                val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                val proj = mgr.getMediaProjection(code, data)
-                if (proj != null) {
-                    mp = proj
-                    val ir = ImageReader.newInstance(sw, sh, PixelFormat.RGBA_8888, 2)
-                    reader = ir
-                    vd = proj.createVirtualDisplay("NextyCap", sw, sh, sdpi,
-                        DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, ir.surface, null, null)
-                }
-            } catch (_: Exception) {}
-        }
-        return START_STICKY
-    }
-
-    private fun ovType(): Int =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
-
-    private fun openBox() {
-        closeBox()
-        val v = LayoutInflater.from(this).inflate(R.layout.overlay_crosshair, null)
-        val box = v.findViewById<FrameLayout>(R.id.boxTargetArea)
-        box.layoutParams = LinearLayout.LayoutParams(boxW, boxH)
-        val p = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
-            ovType(), WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.START; x = (sw / 2 - boxW / 2).coerceAtLeast(16); y = (sh / 2 - boxH / 2).coerceAtLeast(40) }
-        drag(v, p)
-
-        fun resize(dw: Int, dh: Int) {
-            boxW = (boxW + dw).coerceIn(64, (sw - 40).coerceAtLeast(120))
-            boxH = (boxH + dh).coerceIn(48, (sh - 120).coerceAtLeast(120))
-            box.layoutParams = LinearLayout.LayoutParams(boxW, boxH)
-            try { wm.updateViewLayout(v, p) } catch (_: Exception) {}
-            txtInfo.text = "Kotak: ${boxW}x${boxH}px"
-        }
-
-        v.findViewById<Button>(R.id.btnShrinkBox).setOnClickListener { resize(-36, -24) }
-        v.findViewById<Button>(R.id.btnGrowBox).setOnClickListener { resize(36, 24) }
-        v.findViewById<Button>(R.id.btnDoSnap).setOnClickListener {
-            val frame = snapFrame() ?: run { txtInfo.text = "Frame belum siap, coba AMBIL lagi"; return@setOnClickListener }
-            val pos = IntArray(2); box.getLocationOnScreen(pos)
-            val w = (if (box.width > 0) box.width else boxW).coerceAtMost(frame.width - 24).coerceAtLeast(24)
-            val h = (if (box.height > 0) box.height else boxH).coerceAtMost(frame.height - 24).coerceAtLeast(24)
-            val x0 = (if (pos[0] != 0) pos[0] else p.x).coerceIn(0, (frame.width - w).coerceAtLeast(0))
-            val y0 = (if (pos[1] != 0) pos[1] else (p.y + 80)).coerceIn(0, (frame.height - h).coerceAtLeast(0))
-            val crop = Bitmap.createBitmap(frame, x0, y0, w, h); frame.recycle()
-            if (replaceMode && slot in drafts.indices) {
-                val t = drafts[slot]; saveBmp(crop, t.file); t.bitmap.recycle(); t.bitmap = crop
-                closeBox(); updateSlot(); txtInfo.text = "Draft #${slot + 1} diganti (${w}x${h})"
             } else {
-                val f = File(dir, "draft_${System.currentTimeMillis()}.png"); saveBmp(crop, f)
-                drafts.add(DraftItem(f, crop)); slot = drafts.size - 1
-                closeBox(); updateSlot(); txtInfo.text = "Draft #${slot + 1} tersimpan (${w}x${h})"
+                txtInfo.text = if (mp == null) "Izin layar mati! Buka app -> tombol 3" else "Menunggu frame layar..."
             }
-            replaceMode = false
-        }
-        v.findViewById<Button>(R.id.btnCancelSnap).setOnClickListener { replaceMode = false; closeBox(); txtInfo.text = "Batal" }
-        marker = v; markerParams = p; wm.addView(v, p)
-    }
-
-    private fun closeBox() {
-        marker?.let { try { wm.removeView(it) } catch (_: Exception) {} }; marker = null; markerParams = null
-    }
-
-    private val loop = object : Runnable {
-        override fun run() {
-            if (!running) return
-            val acc = MacroAccessibilityService.instance
-            if (drafts.isEmpty() || acc == null) { txtInfo.text = if (acc == null) "Accessibility OFF!" else "Draft kosong"; handler.postDelayed(this, 600L); return }
-            val frame = snapFrame()
-            if (frame != null) {
-                var hit: Int? = null; var tx = 0f; var ty = 0f
-                for (i in drafts.indices) {
-                    val found = findCenter(frame, drafts[i].bitmap)
-                    if (found != null) { hit = i + 1; tx = found.first; ty = found.second; break }
-                }
-                frame.recycle()
-                if (hit != null) {
-                    clicks++; acc.performTap(tx, ty, 70L)
-                    txtInfo.text = "Draft #$hit cocok! Klik #$clicks (${tx.toInt()},${ty.toInt()})"
-                    handler.postDelayed(this, 1000L); return
-                } else { txtInfo.text = "Belum muncul (Klik: $clicks)" }
-            } else { txtInfo.text = "Menunggu frame layar..." }
-            handler.postDelayed(this, 500L)
+            handler.postDelayed(this, 450L)
         }
     }
 
     private fun findCenter(scr: Bitmap, tpl: Bitmap): Pair<Float, Float>? {
-        val tw = tpl.width; val th = tpl.height; val sWidth = scr.width; val sHeight = scr.height
+        val tw = tpl.width
+        val th = tpl.height
+        val sWidth = scr.width
+        val sHeight = scr.height
         if (tw <= 0 || th <= 0 || sWidth < tw || sHeight < th) return null
-        val pts = listOf(Pair(tw/6,th/6), Pair(tw/2,th/6), Pair(tw*5/6,th/6), Pair(tw/6,th/2), Pair(tw/2,th/2), Pair(tw*5/6,th/2), Pair(tw/6,th*5/6), Pair(tw/2,th*5/6), Pair(tw*5/6,th*5/6))
-            .map { (x,y) -> Pair(x.coerceIn(0,tw-1), y.coerceIn(0,th-1)) }
+
+        // Hindari bagian sudut kanan-bawah kecil (tempat handle ◢ berada saat di-snap)
+        val pts = listOf(
+            Pair(tw / 5, th / 5), Pair(tw / 2, th / 5), Pair(tw * 4 / 5, th / 5),
+            Pair(tw / 5, th / 2), Pair(tw / 2, th / 2), Pair(tw * 4 / 5, th / 2),
+            Pair(tw / 5, th * 4 / 5), Pair(tw / 2, th * 4 / 5)
+        ).map { (x, y) -> Pair(x.coerceIn(0, tw - 1), y.coerceIn(0, th - 1)) }
+
         val cols = pts.map { tpl.getPixel(it.first, it.second) }
-        var best = -1.0; var center: Pair<Float, Float>? = null
+        var best = -1.0
+        var center: Pair<Float, Float>? = null
+
         var y = 0
         while (y <= sHeight - th) {
             var x = 0
             while (x <= sWidth - tw) {
                 var ok = 0
                 for (i in pts.indices) {
-                    val px = scr.getPixel(x + pts[i].first, y + pts[i].second); val c = cols[i]
-                    if (abs(Color.red(px)-Color.red(c)) + abs(Color.green(px)-Color.green(c)) + abs(Color.blue(px)-Color.blue(c)) <= 40) ok++
+                    val px = scr.getPixel(x + pts[i].first, y + pts[i].second)
+                    val c = cols[i]
+                    val diff = abs(Color.red(px) - Color.red(c)) +
+                        abs(Color.green(px) - Color.green(c)) +
+                        abs(Color.blue(px) - Color.blue(c))
+                    if (diff <= 115) ok++
                 }
                 val sim = ok.toDouble() / pts.size
-                if (sim > best) { best = sim; center = Pair((x + tw / 2).toFloat(), (y + th / 2).toFloat()) }
-                x += 8
+                if (sim > best) {
+                    best = sim
+                    center = Pair((x + tw / 2).toFloat(), (y + th / 2).toFloat())
+                }
+                x += 10
             }
-            y += 8
+            y += 10
         }
-        return if (best >= 0.94) center else null
+        return if (best >= 0.75) center else null
     }
 
-    private fun stopLoop() { running = false; handler.removeCallbacks(loop); btnRun.text = "▶ RUN"; txtInfo.text = "STOP (Total klik: $clicks)" }
-    private fun saveBmp(b: Bitmap, f: File) { try { FileOutputStream(f).use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } } catch (_: Exception) {} }
+    private fun stopLoop() {
+        running = false
+        handler.removeCallbacks(loop)
+        btnRun.text = "▶ RUN"
+        txtInfo.text = "STOP (Total klik: $clicks)"
+    }
+
+    private fun saveBmp(b: Bitmap, f: File) {
+        try { FileOutputStream(f).use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } } catch (_: Exception) {}
+    }
+
     private fun loadDrafts() {
-        drafts.forEach { it.bitmap.recycle() }; drafts.clear()
+        drafts.forEach { it.bitmap.recycle() }
+        drafts.clear()
         dir.listFiles { f -> f.isFile && f.name.endsWith(".png") }?.sortedBy { it.name }?.forEach { f ->
             BitmapFactory.decodeFile(f.absolutePath)?.let { drafts.add(DraftItem(f, it)) }
         }
         slot = 0
     }
-    private fun updateSlot() { txtSlot.text = if (drafts.isEmpty()) "Draft 0/0" else { slot = slot.coerceIn(0, drafts.size - 1); "Draft ${slot + 1}/${drafts.size}" } }
+
+    private fun updateSlot() {
+        txtSlot.text = if (drafts.isEmpty()) "Draft 0/0" else {
+            slot = slot.coerceIn(0, drafts.size - 1)
+            "Draft ${slot + 1}/${drafts.size}"
+        }
+    }
+
     private fun snapFrame(): Bitmap? {
         val img = reader?.acquireLatestImage() ?: return null
         return try {
-            val pl = img.planes[0]; val pad = pl.rowStride - pl.pixelStride * sw
+            val pl = img.planes[0]
+            val pad = pl.rowStride - pl.pixelStride * sw
             val full = Bitmap.createBitmap(sw + pad / pl.pixelStride, sh, Bitmap.Config.ARGB_8888)
             full.copyPixelsFromBuffer(pl.buffer)
-            val clean = Bitmap.createBitmap(full, 0, 0, sw, sh); full.recycle(); clean
-        } catch (_: Exception) { null } finally { img.close() }
+            val clean = Bitmap.createBitmap(full, 0, 0, sw, sh)
+            full.recycle()
+            clean
+        } catch (_: Exception) {
+            null
+        } finally {
+            img.close()
+        }
     }
+
     private fun drag(v: View, p: WindowManager.LayoutParams) {
         var ix = 0; var iy = 0; var tx = 0f; var ty = 0f
         v.setOnTouchListener { _, e ->
@@ -399,18 +388,30 @@ cd ~/NextyMacroAPK && cat << 'EOF' >> app/src/main/java/com/nextystudio/macro/Fl
             }
         }
     }
+
     private fun startFg() {
         val id = "nexty_macro_ch"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(id, "NextyMacro", NotificationManager.IMPORTANCE_LOW))
+            getSystemService(NotificationManager::class.java).createNotificationChannel(
+                NotificationChannel(id, "NextyMacro", NotificationManager.IMPORTANCE_LOW)
+            )
         }
-        val n = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, id).setContentTitle("NextyMacro").setSmallIcon(android.R.drawable.ic_media_play).build()
-        else @Suppress("DEPRECATION") Notification.Builder(this).setContentTitle("NextyMacro").setSmallIcon(android.R.drawable.ic_media_play).build()
+        val n = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, id).setContentTitle("NextyMacro").setSmallIcon(android.R.drawable.ic_media_play).build()
+        } else {
+            @Suppress("DEPRECATION") Notification.Builder(this).setContentTitle("NextyMacro").setSmallIcon(android.R.drawable.ic_media_play).build()
+        }
         startForeground(101, n)
     }
+
     override fun onDestroy() {
-        stopLoop(); closeBox(); drafts.forEach { it.bitmap.recycle() }; drafts.clear()
-        vd?.release(); reader?.close(); mp?.stop()
+        stopLoop()
+        closeBox()
+        drafts.forEach { it.bitmap.recycle() }
+        drafts.clear()
+        vd?.release()
+        reader?.close()
+        mp?.stop()
         if (::bubble.isInitialized) try { wm.removeView(bubble) } catch (_: Exception) {}
         super.onDestroy()
     }

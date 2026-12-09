@@ -277,7 +277,7 @@ class FloatingMacroService : Service() {
                     if (!running) break
                     val eval = evaluateBest(frame, drafts[i].bitmap)
                     if (eval.third > maxSeen) maxSeen = eval.third
-                    if (eval.third >= 0.88 && (bestTap == null || eval.third > bestTap.third)) {
+                    if (eval.third >= 0.84 && (bestTap == null || eval.third > bestTap.third)) {
                         hitSlot = i + 1; bestTap = eval
                     }
                 }

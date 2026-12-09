@@ -24,8 +24,8 @@ class FloatingMacroService : Service() {
 
     private var marker: View? = null
     private var markerParams: WindowManager.LayoutParams? = null
-    private var boxW = 240
-    private var boxH = 140
+    private var boxW = 200
+    private var boxH = 120
 
     private var mp: MediaProjection? = null
     private var vd: VirtualDisplay? = null
@@ -68,9 +68,9 @@ class FloatingMacroService : Service() {
             ovType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.START; x = 16; y = 180 }
+        ).apply { gravity = Gravity.TOP or Gravity.START; x = 12; y = 160 }
 
-        drag(bubble, p)
+        drag(bubble, p, allowCorner = true)
         wm.addView(bubble, p)
         updateSlot()
 
@@ -90,14 +90,14 @@ class FloatingMacroService : Service() {
             if (running) stopLoop()
             replaceMode = false
             openBox()
-            txtInfo.text = "Geser kotak & tarik ◢ sesuai gambar lalu AMBIL"
+            txtInfo.text = "Geser kotak ke pojok/target & tarik ◢ lalu AMBIL"
         }
         bubble.findViewById<Button>(R.id.btnReplaceDraft).setOnClickListener {
             if (running) stopLoop()
             if (drafts.isEmpty()) { txtInfo.text = "Draft kosong"; return@setOnClickListener }
             replaceMode = true
             openBox()
-            txtInfo.text = "Ganti Draft #${slot + 1}: tarik ◢ lalu AMBIL"
+            txtInfo.text = "Ganti Draft #${slot + 1}: atur kotak lalu AMBIL"
         }
         bubble.findViewById<Button>(R.id.btnDelDraft).setOnClickListener {
             if (running) stopLoop()
@@ -159,21 +159,23 @@ class FloatingMacroService : Service() {
     private fun openBox() {
         closeBox()
         val v = LayoutInflater.from(this).inflate(R.layout.overlay_crosshair, null)
+        val bar = v.findViewById<View>(R.id.barControls)
         val box = v.findViewById<FrameLayout>(R.id.boxTargetArea)
         val handle = v.findViewById<TextView>(R.id.handleResize)
         box.layoutParams = LinearLayout.LayoutParams(boxW, boxH)
 
         val p = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
-            ovType(), WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT
+            ovType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = (sw / 2 - boxW / 2).coerceAtLeast(16)
-            y = (sh / 2 - boxH / 2).coerceAtLeast(40)
+            x = (sw / 2 - boxW / 2).coerceAtLeast(0)
+            y = (sh / 2 - boxH / 2).coerceAtLeast(0)
         }
-        drag(v, p)
+        drag(v, p, allowCorner = true)
 
-        // Tarik sudut kanan bawah (◢) untuk memperbesar / memperkecil kotak garis secara langsung
         var startW = boxW
         var startH = boxH
         var touchX = 0f
@@ -188,11 +190,11 @@ class FloatingMacroService : Service() {
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    boxW = (startW + (e.rawX - touchX).toInt()).coerceIn(50, (sw - 24).coerceAtLeast(100))
-                    boxH = (startH + (e.rawY - touchY).toInt()).coerceIn(40, (sh - 100).coerceAtLeast(100))
+                    boxW = (startW + (e.rawX - touchX).toInt()).coerceIn(40, (sw + 60).coerceAtLeast(120))
+                    boxH = (startH + (e.rawY - touchY).toInt()).coerceIn(36, (sh + 60).coerceAtLeast(120))
                     box.layoutParams = LinearLayout.LayoutParams(boxW, boxH)
                     try { wm.updateViewLayout(v, p) } catch (_: Exception) {}
-                    txtInfo.text = "Ukuran kotak: ${boxW}x${boxH}px"
+                    txtInfo.text = "Kotak: ${boxW}x${boxH}px"
                     true
                 }
                 else -> false
@@ -204,14 +206,23 @@ class FloatingMacroService : Service() {
                 txtInfo.text = "Frame belum siap! Buka app -> tekan tombol 3 dulu"
                 return@setOnClickListener
             }
-            val pos = IntArray(2)
-            box.getLocationOnScreen(pos)
-            val w = (if (box.width > 0) box.width else boxW).coerceAtMost(frame.width - 10).coerceAtLeast(20)
-            val h = (if (box.height > 0) box.height else boxH).coerceAtMost(frame.height - 10).coerceAtLeast(20)
-            val x0 = (if (pos[0] > 0) pos[0] else p.x).coerceIn(0, (frame.width - w).coerceAtLeast(0))
-            val y0 = (if (pos[1] > 0) pos[1] else (p.y + 80)).coerceIn(0, (frame.height - h).coerceAtLeast(0))
 
-            val crop = Bitmap.createBitmap(frame, x0, y0, w, h)
+            val barH = if (bar.height > 0) bar.height else (36 * resources.displayMetrics.density).toInt()
+            val w = (if (box.width > 0) box.width else boxW).coerceAtLeast(20)
+            val h = (if (box.height > 0) box.height else boxH).coerceAtLeast(20)
+
+            val leftOnScreen = p.x
+            val topOnScreen = p.y + barH
+
+            val scaleX = frame.width.toFloat() / sw.toFloat()
+            val scaleY = frame.height.toFloat() / sh.toFloat()
+
+            val fx0 = (leftOnScreen * scaleX).toInt().coerceIn(0, (frame.width - 1).coerceAtLeast(0))
+            val fy0 = (topOnScreen * scaleY).toInt().coerceIn(0, (frame.height - 1).coerceAtLeast(0))
+            val fw = (w * scaleX).toInt().coerceAtMost(frame.width - fx0).coerceAtLeast(16)
+            val fh = (h * scaleY).toInt().coerceAtMost(frame.height - fy0).coerceAtLeast(16)
+
+            val crop = Bitmap.createBitmap(frame, fx0, fy0, fw, fh)
             frame.recycle()
 
             if (replaceMode && slot in drafts.indices) {
@@ -221,7 +232,7 @@ class FloatingMacroService : Service() {
                 t.bitmap = crop
                 closeBox()
                 updateSlot()
-                txtInfo.text = "Draft #${slot + 1} diganti (${w}x${h})"
+                txtInfo.text = "Draft #${slot + 1} diganti (${fw}x${fh})"
             } else {
                 val f = File(dir, "draft_${System.currentTimeMillis()}.png")
                 saveBmp(crop, f)
@@ -229,7 +240,7 @@ class FloatingMacroService : Service() {
                 slot = drafts.size - 1
                 closeBox()
                 updateSlot()
-                txtInfo.text = "Draft #${slot + 1} tersimpan (${w}x${h})"
+                txtInfo.text = "Draft #${slot + 1} tersimpan (${fw}x${fh})"
             }
             replaceMode = false
         }
@@ -277,12 +288,12 @@ class FloatingMacroService : Service() {
                 frame.recycle()
                 if (hit != null) {
                     clicks++
-                    acc.performTap(tx, ty, 70L)
-                    txtInfo.text = "Draft #$hit MUNCUL! Klik #$clicks (${tx.toInt()},${ty.toInt()})"
-                    handler.postDelayed(this, 850L)
+                    acc.performTap(tx, ty, 75L)
+                    txtInfo.text = "Draft #$hit pas! Klik #$clicks (${tx.toInt()},${ty.toInt()})"
+                    handler.postDelayed(this, 1000L)
                     return
                 } else {
-                    txtInfo.text = "Gambar belum muncul (Klik: $clicks)"
+                    txtInfo.text = "Belum muncul (Klik: $clicks)"
                 }
             } else {
                 txtInfo.text = if (mp == null) "Izin layar mati! Buka app -> tombol 3" else "Menunggu frame layar..."
@@ -298,17 +309,22 @@ class FloatingMacroService : Service() {
         val sHeight = scr.height
         if (tw <= 0 || th <= 0 || sWidth < tw || sHeight < th) return null
 
-        // Hindari bagian sudut kanan-bawah kecil (tempat handle ◢ berada saat di-snap)
-        val pts = listOf(
-            Pair(tw / 5, th / 5), Pair(tw / 2, th / 5), Pair(tw * 4 / 5, th / 5),
-            Pair(tw / 5, th / 2), Pair(tw / 2, th / 2), Pair(tw * 4 / 5, th / 2),
-            Pair(tw / 5, th * 4 / 5), Pair(tw / 2, th * 4 / 5)
-        ).map { (x, y) -> Pair(x.coerceIn(0, tw - 1), y.coerceIn(0, th - 1)) }
-
+        // Grid 4x4 (16 titik) di dalam area gambar target agar tidak mudah salah klik area lain
+        val pts = mutableListOf<Pair<Int, Int>>()
+        for (gy in 1..4) {
+            for (gx in 1..4) {
+                val px = ((tw * gx) / 5).coerceIn(0, tw - 1)
+                val py = ((th * gy) / 5).coerceIn(0, th - 1)
+                pts.add(Pair(px, py))
+            }
+        }
         val cols = pts.map { tpl.getPixel(it.first, it.second) }
-        var best = -1.0
-        var center: Pair<Float, Float>? = null
 
+        var best = -1.0
+        var bestX = 0
+        var bestY = 0
+
+        val step = 6
         var y = 0
         while (y <= sHeight - th) {
             var x = 0
@@ -320,18 +336,28 @@ class FloatingMacroService : Service() {
                     val diff = abs(Color.red(px) - Color.red(c)) +
                         abs(Color.green(px) - Color.green(c)) +
                         abs(Color.blue(px) - Color.blue(c))
-                    if (diff <= 115) ok++
+                    if (diff <= 70) ok++
                 }
                 val sim = ok.toDouble() / pts.size
                 if (sim > best) {
                     best = sim
-                    center = Pair((x + tw / 2).toFloat(), (y + th / 2).toFloat())
+                    bestX = x
+                    bestY = y
                 }
-                x += 10
+                x += step
             }
-            y += 10
+            y += step
         }
-        return if (best >= 0.75) center else null
+
+        if (best < 0.88) return null
+
+        // Konversi titik tengah template dari koordinat bitmap frame ke koordinat layar sentuh asli
+        val screenCenterX = ((bestX + tw / 2f) / sWidth.toFloat()) * sw.toFloat()
+        val screenCenterY = ((bestY + th / 2f) / sHeight.toFloat()) * sh.toFloat()
+        return Pair(
+            screenCenterX.coerceIn(1f, (sw - 1).toFloat()),
+            screenCenterY.coerceIn(1f, (sh - 1).toFloat())
+        )
     }
 
     private fun stopLoop() {
@@ -378,12 +404,19 @@ class FloatingMacroService : Service() {
         }
     }
 
-    private fun drag(v: View, p: WindowManager.LayoutParams) {
+    private fun drag(v: View, p: WindowManager.LayoutParams, allowCorner: Boolean = false) {
         var ix = 0; var iy = 0; var tx = 0f; var ty = 0f
         v.setOnTouchListener { _, e ->
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> { ix = p.x; iy = p.y; tx = e.rawX; ty = e.rawY; true }
-                MotionEvent.ACTION_MOVE -> { p.x = ix + (e.rawX - tx).toInt(); p.y = iy + (e.rawY - ty).toInt(); wm.updateViewLayout(v, p); true }
+                MotionEvent.ACTION_MOVE -> {
+                    val nx = ix + (e.rawX - tx).toInt()
+                    val ny = iy + (e.rawY - ty).toInt()
+                    p.x = if (allowCorner) nx.coerceIn(-40, sw) else nx.coerceIn(0, (sw - 80).coerceAtLeast(0))
+                    p.y = if (allowCorner) ny.coerceIn(-40, sh) else ny.coerceIn(0, (sh - 80).coerceAtLeast(0))
+                    try { wm.updateViewLayout(v, p) } catch (_: Exception) {}
+                    true
+                }
                 else -> false
             }
         }
@@ -405,13 +438,8 @@ class FloatingMacroService : Service() {
     }
 
     override fun onDestroy() {
-        stopLoop()
-        closeBox()
-        drafts.forEach { it.bitmap.recycle() }
-        drafts.clear()
-        vd?.release()
-        reader?.close()
-        mp?.stop()
+        stopLoop(); closeBox(); drafts.forEach { it.bitmap.recycle() }; drafts.clear()
+        vd?.release(); reader?.close(); mp?.stop()
         if (::bubble.isInitialized) try { wm.removeView(bubble) } catch (_: Exception) {}
         super.onDestroy()
     }

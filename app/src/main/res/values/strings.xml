@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">NextyMacro</string>
-    <string name="acc_desc">Mengirim sentuhan otomatis untuk blok makro game di NextyMacro.</string>
+    <string name="accessibility_service_label">NextyMacro Gesture Service</string>
 </resources>

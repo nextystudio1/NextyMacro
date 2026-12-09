@@ -114,27 +114,27 @@ class FloatingMacroService : Service() {
         bubbleView.findViewById<Button>(R.id.btnSnapImg).setOnClickListener {
             if (isRunning) stopSearchLoop()
             if (mediaProjection == null) {
-                txtInfo.text = "Buka NextyMacro lalu tekan tombol 3 (izin layar)"
+                txtInfo.text = "Buka NextyMacro lalu tekan tombol 3"
                 return@setOnClickListener
             }
             replaceMode = false
             showMarker()
-            txtInfo.text = "Geser [ ✚ ] lalu tekan AMBIL IMG (tambah draft baru)"
+            txtInfo.text = "Geser [ ✚ ] lalu tekan AMBIL IMG"
         }
 
         bubbleView.findViewById<Button>(R.id.btnReplaceDraft).setOnClickListener {
             if (isRunning) stopSearchLoop()
             if (drafts.isEmpty() || selectedIndex !in drafts.indices) {
-                txtInfo.text = "Belum ada draft untuk diganti. Tekan + SNAP dulu"
+                txtInfo.text = "Belum ada draft untuk diganti"
                 return@setOnClickListener
             }
             if (mediaProjection == null) {
-                txtInfo.text = "Buka NextyMacro lalu tekan tombol 3 (izin layar)"
+                txtInfo.text = "Buka NextyMacro lalu tekan tombol 3"
                 return@setOnClickListener
             }
             replaceMode = true
             showMarker()
-            txtInfo.text = "Geser [ ✚ ] lalu tekan AMBIL IMG (ganti Draft #${selectedIndex + 1})"
+            txtInfo.text = "Ganti Draft #${selectedIndex + 1}: geser [ ✚ ] lalu AMBIL IMG"
         }
 
         bubbleView.findViewById<Button>(R.id.btnDelDraft).setOnClickListener {
@@ -155,7 +155,7 @@ class FloatingMacroService : Service() {
                 selectedIndex = drafts.size - 1
             }
             updateSlotLabel()
-            txtInfo.text = "Draft #$removedNum dihapus! Draft lain tetap aman"
+            txtInfo.text = "Draft #$removedNum dihapus"
         }
 
         btnRun.setOnClickListener {
@@ -163,18 +163,18 @@ class FloatingMacroService : Service() {
                 stopSearchLoop()
             } else {
                 if (drafts.isEmpty()) {
-                    txtInfo.text = "Belum ada draft! Tekan + SNAP dulu"
+                    txtInfo.text = "Tekan + SNAP dulu untuk ambil gambar"
                     return@setOnClickListener
                 }
                 if (mediaProjection == null || MacroAccessibilityService.instance == null) {
-                    txtInfo.text = "Pastikan Overlay, Accessibility & Izin Layar aktif"
+                    txtInfo.text = "Aktifkan Overlay, Accessibility & Izin Layar"
                     return@setOnClickListener
                 }
                 removeMarker()
                 isRunning = true
                 clickCount = 0
                 btnRun.text = "■ STOP"
-                txtInfo.text = "Scanning ${drafts.size} draft di layar..."
+                txtInfo.text = "Mencari gambar di layar..."
                 handler.post(searchAndClickLoop)
             }
         }
@@ -203,7 +203,7 @@ class FloatingMacroService : Service() {
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                 imageReader?.surface, null, null
             )
-            txtInfo.text = "Izin layar aktif! Siap kelola draft atau RUN"
+            txtInfo.text = "Siap | +SNAP tambah draft, ▶RUN mulai"
         }
         return START_STICKY
     }
@@ -233,7 +233,7 @@ class FloatingMacroService : Service() {
         v.findViewById<Button>(R.id.btnDoSnap).setOnClickListener {
             val frame = captureScreenBitmap()
             if (frame == null) {
-                txtInfo.text = "Gagal ambil frame layar, coba lagi"
+                txtInfo.text = "Frame belum siap, coba lagi"
                 return@setOnClickListener
             }
             val cx = (p.x + v.width / 2).coerceIn(0, frame.width - 1)
@@ -255,7 +255,7 @@ class FloatingMacroService : Service() {
                 target.bitmap = cropped
                 removeMarker()
                 updateSlotLabel()
-                txtInfo.text = "Draft #${selectedIndex + 1} berhasil diganti!"
+                txtInfo.text = "Draft #${selectedIndex + 1} diganti"
             } else {
                 val outFile = File(draftsDir, "draft_${System.currentTimeMillis()}.png")
                 saveBitmapToFile(cropped, outFile)
@@ -263,7 +263,7 @@ class FloatingMacroService : Service() {
                 selectedIndex = drafts.size - 1
                 removeMarker()
                 updateSlotLabel()
-                txtInfo.text = "Draft #${selectedIndex + 1} ditambahkan!"
+                txtInfo.text = "Draft #${selectedIndex + 1} ditambah"
             }
             replaceMode = false
         }
@@ -271,7 +271,7 @@ class FloatingMacroService : Service() {
         v.findViewById<Button>(R.id.btnCancelSnap).setOnClickListener {
             replaceMode = false
             removeMarker()
-            txtInfo.text = "Batal ambil gambar"
+            txtInfo.text = "Batal"
         }
 
         markerView = v
@@ -471,19 +471,19 @@ class FloatingMacroService : Service() {
     private fun startForegroundNotif() {
         val chId = "nexty_macro_ch"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val ch = NotificationChannel(chId, "NextyMacro Multi-Draft", NotificationManager.IMPORTANCE_LOW)
+            val ch = NotificationChannel(chId, "NextyMacro Image Click", NotificationManager.IMPORTANCE_LOW)
             getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
         }
         val notif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, chId)
-                .setContentTitle("NextyMacro Multi-Draft")
-                .setContentText("Kelola & jalankan draft gambar")
+                .setContentTitle("NextyMacro Image Click")
+                .setContentText("Mendeteksi gambar target di layar")
                 .setSmallIcon(android.R.drawable.ic_media_play)
                 .build()
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
-                .setContentTitle("NextyMacro Multi-Draft")
+                .setContentTitle("NextyMacro Image Click")
                 .setSmallIcon(android.R.drawable.ic_media_play)
                 .build()
         }

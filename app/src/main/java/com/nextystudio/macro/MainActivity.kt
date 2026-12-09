@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -22,6 +23,21 @@ class MainActivity : AppCompatActivity() {
     private val notifLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) {}
+
+    private val captureLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        val svc = Intent(this, FloatingMacroService::class.java).apply {
+            putExtra("resultCode", res.resultCode)
+            putExtra("data", res.data)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(svc)
+        } else {
+            startService(svc)
+        }
+        Toast.makeText(this, "Floating Bubble NextyMacro aktif!", Toast.LENGTH_SHORT).show()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,13 +68,8 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "Aktifkan Overlay dulu (Tombol 1)", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-            val svc = Intent(this, FloatingMacroService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(svc)
-            } else {
-                startService(svc)
-            }
-            Toast.makeText(this, "Bubble REC / SAVE / RUN muncul!", Toast.LENGTH_SHORT).show()
+            val projMgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            captureLauncher.launch(projMgr.createScreenCaptureIntent())
         }
     }
 

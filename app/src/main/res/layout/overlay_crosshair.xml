@@ -10,9 +10,9 @@
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="✚"
+        android:text="[ ✚ ]"
         android:textColor="#FF453A"
-        android:textSize="28sp"
+        android:textSize="24sp"
         android:textStyle="bold" />
 
     <LinearLayout
@@ -21,26 +21,26 @@
         android:orientation="horizontal">
 
         <Button
-            android:id="@+id/btnCaptureTap"
+            android:id="@+id/btnDoSnap"
             android:layout_width="wrap_content"
             android:layout_height="32dp"
             android:backgroundTint="#238636"
-            android:minWidth="62dp"
+            android:minWidth="64dp"
             android:paddingHorizontal="6dp"
-            android:text="+ TAP"
+            android:text="AMBIL IMG"
             android:textColor="#FFFFFF"
             android:textSize="10sp"
             android:textStyle="bold" />
 
         <Button
-            android:id="@+id/btnCaptureSwipe"
+            android:id="@+id/btnCancelSnap"
             android:layout_width="wrap_content"
             android:layout_height="32dp"
             android:layout_marginStart="4dp"
-            android:backgroundTint="#1F6FEB"
-            android:minWidth="66dp"
+            android:backgroundTint="#30363D"
+            android:minWidth="50dp"
             android:paddingHorizontal="6dp"
-            android:text="+ SWIPE"
+            android:text="BATAL"
             android:textColor="#FFFFFF"
             android:textSize="10sp"
             android:textStyle="bold" />

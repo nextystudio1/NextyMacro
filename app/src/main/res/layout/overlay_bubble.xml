@@ -121,7 +121,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
-        android:text="+SNAP tambah draft | 🔄GANTI timpa draft | 🗑DEL hapus draft ini"
+        android:text="Siap | +SNAP tambah draft, ▶RUN mulai"
         android:textColor="#79C0FF"
         android:textSize="10sp" />
 </LinearLayout>

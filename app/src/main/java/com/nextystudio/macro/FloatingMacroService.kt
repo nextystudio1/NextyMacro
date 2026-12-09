@@ -281,9 +281,9 @@ class FloatingMacroService : Service() {
             while (x <= sWidth - tw) {
                 val sim = scoreAt(x, y, 65)
                 if (sim > best) { best = sim; bestX = x; bestY = y }
-                x += 8
+                x += 5
             }
-            y += 8
+            y += 5
         }
         var fineBest = best; var fineX = bestX; var fineY = bestY
         for (ry in (bestY - 10).coerceAtLeast(0)..(bestY + 10).coerceAtMost(sHeight - th)) {
